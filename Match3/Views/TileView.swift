@@ -1,3 +1,4 @@
+// 改动记录：2026-12-18 光标改手动状态传入（弃系统焦点引擎，防双重移动乱跳）
 // 改动记录：2026-12-18 新建棋子视图（焦点放大/选中描边/消除过渡）
 // 改动记录：2026-12-18 卡通动物风：动物 emoji + 径向高光圆润底、顶部反光、选中黄框
 // 改动记录：2026-12-18 棋子 emoji 随主题切换
@@ -19,7 +20,7 @@ struct TileView: View {
     /// matchedGeometry 命名空间，让同一颗棋子跨格平滑移动。
     var namespace: Namespace.ID?
 
-    @Environment(\.isFocused) private var isFocused
+    var isCursor = false
 
     var body: some View {
         ZStack {
@@ -39,10 +40,10 @@ struct TileView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: borderWidth)
         }
-        .scaleEffect(isFocused && !isClearing ? 1.12 : 1.0)
-        .shadow(color: .black.opacity(isFocused ? 0.5 : 0.25),
-                radius: isFocused ? 14 : 4, y: 4)
-        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isFocused)
+        .scaleEffect(isCursor && !isClearing ? 1.12 : 1.0)
+        .shadow(color: .black.opacity(isCursor ? 0.5 : 0.25),
+                radius: isCursor ? 14 : 4, y: 4)
+        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isCursor)
         .animation(.easeInOut(duration: 0.15), value: isSelected)
         .zIndex(isClearing || isSwapping ? 2 : 1)
     }
@@ -97,13 +98,13 @@ struct TileView: View {
 
     private var borderColor: Color {
         if isSelected { return Color(red: 1.0, green: 0.84, blue: 0.10) }
-        if isFocused { return .white }
+        if isCursor { return .white }
         return .white.opacity(0.18)
     }
 
     private var borderWidth: CGFloat {
         if isSelected { return 6 }
-        if isFocused { return 4 }
+        if isCursor { return 4 }
         return 1
     }
 }

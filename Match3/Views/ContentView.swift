@@ -3,6 +3,8 @@
 // 改动记录：2026-12-18 主题切换+静音开关；云朵裁剪防白色椭圆溢出到侧栏右侧
 // 改动记录：2026-12-18 消除/交换/下落动画接线（matchedGeometry+连锁横幅）；焦点移动木琴声
 // 改动记录：2026-12-18 背景音乐开关（与音效分开）；进游戏自动播、退后台暂停
+// 改动记录：2026-12-18 焦点改单容器手动光标（全屏一个 Button 收 Select+onMoveCommand，格子/侧栏按钮不再各自 focusable，方向键只处理一次）
+// 改动记录：2026-12-18 侧栏重排防溢出（主题2x2网格、字号缩小、提示限2行、重开按钮补样式与焦点）
 // 改动记录：2026-12-18 焦点修复：统一 FocusTarget+onMoveCommand 手动导航（最右列右键进侧栏、侧栏左键回棋盘）；侧栏按钮深蓝底白字+焦点描边放大；游戏结束自动落焦再来一局
 import SwiftUI
 
@@ -18,7 +20,7 @@ enum FocusTarget: Hashable {
 
 struct ContentView: View {
     @StateObject private var game = GameViewModel()
-    @FocusState private var focus: FocusTarget?
+    @State private var cursor: FocusTarget = .board(Position(row: 3, col: 3))
     /// 离开棋盘前最后停留的格子，从侧栏按左键回到这里。
     @State private var lastBoardPosition = Position(row: 3, col: 3)
     @AppStorage("match3Theme") private var themeRaw = TileTheme.animals.rawValue
@@ -33,6 +35,7 @@ struct ContentView: View {
     private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
 
     var body: some View {
+        Button { activate() } label: {
         ZStack {
             skyBackground
             HStack(alignment: .center, spacing: 64) {
@@ -41,9 +44,12 @@ struct ContentView: View {
             }
             .padding(56)
         }
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onMoveCommand { direction in move(direction) }
         .onAppear {
             // 初始焦点落在棋盘中心附近，遥控器方向键即可移动光标。
-            focus = .board(Position(row: 3, col: 3))
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 focusSoundReady = true
             }
@@ -57,7 +63,7 @@ struct ContentView: View {
                 MusicEngine.shared.pause()
             }
         }
-        .onChange(of: focus) { _, newValue in
+        .onChange(of: cursor) { _, newValue in
             guard case .board(let position) = newValue else { return }
             lastBoardPosition = position
             // 焦点在棋盘上移动时轻响一声木琴音（音高随位置走五声音阶）。
@@ -66,7 +72,7 @@ struct ContentView: View {
         }
         .onChange(of: game.isGameOver) { _, over in
             // 步数用完（消除动画结束）后焦点自动落到「再来一局」。
-            if over { focus = .restart }
+            if over { cursor = .restart }
         }
     }
 
@@ -152,22 +158,14 @@ struct ContentView: View {
     private func cell(row: Int, col: Int) -> some View {
         let position = Position(row: row, col: col)
         let tile = game.board[row][col]
-        return Button {
-            game.select(at: position)
-        } label: {
-            TileView(tile: tile,
+        return TileView(tile: tile,
                      isSelected: game.selected == position,
                      theme: theme,
                      isClearing: game.clearing.contains(position),
                      clearingCombo: game.clearingCombo,
                      isSwapping: game.swapping.contains(position),
-                     namespace: tileNamespace)
-        }
-        .buttonStyle(.plain)
-        .focused($focus, equals: .board(position))
-        .onMoveCommand { direction in
-            boardMove(from: position, direction: direction)
-        }
+                     namespace: tileNamespace,
+                     isCursor: cursor == .board(position))
         .accessibilityLabel(tile.map { "\(theme.face(for: $0.kind).name)，第\(row + 1)行第\(col + 1)列" }
                             ?? "空格")
     }
@@ -175,71 +173,53 @@ struct ContentView: View {
     // MARK: - 侧栏（白色圆角卡片）
 
     private var sidePanel: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("🐾 消消乐")
-                .font(.system(size: 64, weight: .heavy, design: .rounded))
+                .font(.system(size: 52, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
 
             statCard(title: "得分", value: "\(game.score)")
             statCard(title: "剩余步数", value: "\(game.movesLeft) / \(GameViewModel.maxMoves)")
 
             Text(game.message)
-                .font(.title3.weight(.medium))
+                .font(.system(size: 27, weight: .medium))
                 .foregroundStyle(Color(red: 0.10, green: 0.30, blue: 0.55))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 96, alignment: .topLeading)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
 
-            Button {
-                game.restart()
-                focus = .board(Position(row: 3, col: 3))
-            } label: {
                 Text(game.isGameOver ? "再来一局" : "重新开始")
-                    .font(.title2.weight(.bold))
-                    .padding(.horizontal, 36)
-                    .padding(.vertical, 16)
-            }
-            .disabled(game.isResolving)
+                    .font(.system(size: 34, weight: .bold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            .modifier(SidebarButtonStyle(selected: true, focused: cursor == .restart))
 
-            HStack(spacing: 16) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
+                                GridItem(.flexible(), spacing: 14)], spacing: 14) {
                 ForEach(TileTheme.allCases) { item in
-                    Button(item.title) { themeRaw = item.rawValue }
-                        .font(.callout.weight(theme == item ? .bold : .regular))
-                        .buttonStyle(SidebarButtonStyle(selected: theme == item))
-                        .focused($focus, equals: .theme(item.rawValue))
-                        .onMoveCommand { direction in
-                            sidebarMove(from: .theme(item.rawValue), direction: direction)
-                        }
+                    Text(item.title)
+                        .font(.system(size: 28, weight: theme == item ? .bold : .regular))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .modifier(SidebarButtonStyle(selected: theme == item, focused: cursor == .theme(item.rawValue)))
                 }
             }
             HStack(spacing: 16) {
-                Button(isMuted ? "🔇 音效关" : "🔊 音效开") {
-                    isMuted.toggle()
-                    SoundEngine.shared.isMuted = isMuted
-                }
-                .buttonStyle(SidebarButtonStyle(selected: !isMuted))
-                .focused($focus, equals: .sound)
-                .onMoveCommand { direction in
-                    sidebarMove(from: .sound, direction: direction)
-                }
-                Button(isMusicOn ? "🎵 音乐开" : "🎵 音乐关") {
-                    isMusicOn.toggle()
-                    MusicEngine.shared.isEnabled = isMusicOn
-                }
-                .buttonStyle(SidebarButtonStyle(selected: isMusicOn))
-                .focused($focus, equals: .music)
-                .onMoveCommand { direction in
-                    sidebarMove(from: .music, direction: direction)
-                }
+                Text(isMuted ? "🔇 音效关" : "🔊 音效开")
+                .modifier(SidebarButtonStyle(selected: !isMuted, focused: cursor == .sound))
+                Text(isMusicOn ? "🎵 音乐开" : "🎵 音乐关")
+                .modifier(SidebarButtonStyle(selected: isMusicOn, focused: cursor == .music))
             }
-            .font(.callout)
+            .font(.system(size: 27))
 
-            Text("遥控器：方向键移动光标，Select 选中/交换。\n三只以上同种棋子相连消除，连锁有倍率加分。")
-                .font(.callout)
+            Text("方向键移动，Select 选中/交换，连三消除。")
+                .font(.system(size: 24))
                 .foregroundStyle(Color(red: 0.15, green: 0.35, blue: 0.60).opacity(0.75))
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2)
         }
-        .padding(36)
-        .frame(width: 500, alignment: .leading)
+        .padding(32)
+        .frame(width: 520, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 36, style: .continuous)
                 .fill(.white.opacity(0.88))
@@ -249,27 +229,55 @@ struct ContentView: View {
 
     // MARK: - 焦点导航（手动，方向键不走焦点引擎猜测）
 
+    /// 方向键唯一入口：全屏只有一个可聚焦容器，系统焦点引擎无处可跳，
+    /// 每次按键只在这里处理一次。
+    private func move(_ direction: MoveCommandDirection) {
+        switch cursor {
+        case .board(let position): boardMove(from: position, direction: direction)
+        default: sidebarMove(from: cursor, direction: direction)
+        }
+    }
+
+    /// Select 唯一入口，按光标位置分发。
+    private func activate() {
+        switch cursor {
+        case .board(let position):
+            game.select(at: position)
+        case .restart:
+            game.restart()
+            cursor = .board(Position(row: 3, col: 3))
+        case .theme(let raw):
+            themeRaw = raw
+        case .sound:
+            isMuted.toggle()
+            SoundEngine.shared.isMuted = isMuted
+        case .music:
+            isMusicOn.toggle()
+            MusicEngine.shared.isEnabled = isMusicOn
+        }
+    }
+
     /// 棋盘内方向键移动；最右列再按右键进入侧栏「重新开始/再来一局」。
     private func boardMove(from position: Position, direction: MoveCommandDirection) {
         let size = GameViewModel.size
         switch direction {
         case .left:
             if position.col > 0 {
-                focus = .board(Position(row: position.row, col: position.col - 1))
+                cursor = .board(Position(row: position.row, col: position.col - 1))
             }
         case .right:
             if position.col < size - 1 {
-                focus = .board(Position(row: position.row, col: position.col + 1))
+                cursor = .board(Position(row: position.row, col: position.col + 1))
             } else {
-                focus = .restart
+                cursor = .restart
             }
         case .up:
             if position.row > 0 {
-                focus = .board(Position(row: position.row - 1, col: position.col))
+                cursor = .board(Position(row: position.row - 1, col: position.col))
             }
         case .down:
             if position.row < size - 1 {
-                focus = .board(Position(row: position.row + 1, col: position.col))
+                cursor = .board(Position(row: position.row + 1, col: position.col))
             }
         @unknown default:
             break
@@ -283,33 +291,42 @@ struct ContentView: View {
         switch target {
         case .restart:
             switch direction {
-            case .left: focus = .board(lastBoardPosition)
-            case .down: focus = .theme(themeRaw)
+            case .left: cursor = .board(lastBoardPosition)
+            case .down: cursor = .theme(themeRaw)
             default: break
             }
         case .theme(let raw):
+            // 主题 2x2 网格：0,1 上行 2,3 下行。
             let index = themes.firstIndex { $0.rawValue == raw } ?? 0
             switch direction {
             case .left:
-                focus = index > 0 ? .theme(themes[index - 1].rawValue)
-                                  : .board(lastBoardPosition)
+                cursor = index % 2 == 1 ? .theme(themes[index - 1].rawValue)
+                                       : .board(lastBoardPosition)
             case .right:
-                if index < themes.count - 1 { focus = .theme(themes[index + 1].rawValue) }
-            case .up: focus = .restart
-            case .down: focus = .sound
+                if index % 2 == 0, index + 1 < themes.count {
+                    cursor = .theme(themes[index + 1].rawValue)
+                }
+            case .up:
+                cursor = index >= 2 ? .theme(themes[index - 2].rawValue) : .restart
+            case .down:
+                if index < 2, index + 2 < themes.count {
+                    cursor = .theme(themes[index + 2].rawValue)
+                } else {
+                    cursor = index % 2 == 0 ? .sound : .music
+                }
             @unknown default: break
             }
         case .sound:
             switch direction {
-            case .left: focus = .board(lastBoardPosition)
-            case .right: focus = .music
-            case .up: focus = .theme(themeRaw)
+            case .left: cursor = .board(lastBoardPosition)
+            case .right: cursor = .music
+            case .up: cursor = .theme(themes[3].rawValue)
             default: break
             }
         case .music:
             switch direction {
-            case .left: focus = .sound
-            case .up: focus = .theme(themeRaw)
+            case .left: cursor = .sound
+            case .up: cursor = .theme(themes[3].rawValue)
             default: break
             }
         case .board:
@@ -320,15 +337,17 @@ struct ContentView: View {
     private func statCard(title: String, value: String) -> some View {
         HStack {
             Text(title)
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(Color(red: 0.20, green: 0.40, blue: 0.65))
             Spacer()
             Text(value)
-                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .font(.system(size: 40, weight: .bold, design: .rounded))
                 .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
                 .contentTransition(.numericText())
                 .animation(.easeInOut(duration: 0.25), value: value)
         }
-        .font(.title2.weight(.semibold))
+        .font(.system(size: 32, weight: .semibold))
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
         .background(Color(red: 0.85, green: 0.94, blue: 1.00),
@@ -338,12 +357,12 @@ struct ContentView: View {
 
 /// 侧栏按钮样式：深蓝底白字（默认 tvOS 样式在白色卡片上白字白底看不清）；
 /// 焦点时橙黄描边+放大+投影。selected 表示当前生效项（主题/开关开），底色更深。
-struct SidebarButtonStyle: ButtonStyle {
+struct SidebarButtonStyle: ViewModifier {
     var selected: Bool = true
-    @Environment(\.isFocused) private var isFocused
+    var focused: Bool = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+    func body(content: Content) -> some View {
+        content
             .foregroundStyle(.white)
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
@@ -356,12 +375,12 @@ struct SidebarButtonStyle: ButtonStyle {
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color(red: 1.00, green: 0.70, blue: 0.10),
-                                  lineWidth: isFocused ? 5 : 0)
+                                  lineWidth: focused ? 5 : 0)
             )
-            .scaleEffect(isFocused ? 1.10 : 1.0)
-            .shadow(color: .black.opacity(isFocused ? 0.35 : 0.12),
-                    radius: isFocused ? 14 : 4, y: 4)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isFocused)
+            .scaleEffect(focused ? 1.10 : 1.0)
+            .shadow(color: .black.opacity(focused ? 0.35 : 0.12),
+                    radius: focused ? 14 : 4, y: 4)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }
 }
 
