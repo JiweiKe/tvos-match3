@@ -1,6 +1,11 @@
 # 改动记录：2026-12-18 新建 GitHub Actions tvOS 未签名编译验证
 # 改动记录：2026-12-18 改真机 arm64（appletvos）未签名编译，打包未签名 IPA 并发 GitHub Release，供 atvloadly 免费账号签名侧载
+# 改动记录：2026-12-18 加 concurrency 取消旧排队，只编最新提交（macOS 构建机排队久）
 name: Build tvOS
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 on:
   push:
