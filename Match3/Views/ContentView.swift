@@ -2,6 +2,7 @@
 // 改动记录：2026-12-18 卡通动物风：蓝天渐变+云朵背景、深蓝棋盘底、侧栏白色圆角卡片
 // 改动记录：2026-12-18 主题切换+静音开关；云朵裁剪防白色椭圆溢出到侧栏右侧
 // 改动记录：2026-12-18 消除/交换/下落动画接线（matchedGeometry+连锁横幅）；焦点移动木琴声
+// 改动记录：2026-12-18 背景音乐开关（与音效分开）；进游戏自动播、退后台暂停
 import SwiftUI
 
 struct ContentView: View {
@@ -9,6 +10,8 @@ struct ContentView: View {
     @FocusState private var focusedPosition: Position?
     @AppStorage("match3Theme") private var themeRaw = TileTheme.animals.rawValue
     @State private var isMuted = SoundEngine.shared.isMuted
+    @State private var isMusicOn = MusicEngine.shared.isEnabled
+    @Environment(\.scenePhase) private var scenePhase
     /// 棋子跨格滑动（交换/下落）的 matchedGeometry 命名空间。
     @Namespace private var tileNamespace
     /// 开局自动落焦不发声，落焦稳定后再启用焦点声。
@@ -30,6 +33,15 @@ struct ContentView: View {
             focusedPosition = Position(row: 3, col: 3)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 focusSoundReady = true
+            }
+            MusicEngine.shared.start()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // 退到后台暂停音乐，回前台续播。
+            if phase == .active {
+                MusicEngine.shared.start()
+            } else {
+                MusicEngine.shared.pause()
             }
         }
         .onChange(of: focusedPosition) { _, newValue in
@@ -174,9 +186,16 @@ struct ContentView: View {
                         .opacity(theme == item ? 1.0 : 0.55)
                 }
             }
-            Button(isMuted ? "🔇 已静音" : "🔊 音效开") {
-                isMuted.toggle()
-                SoundEngine.shared.isMuted = isMuted
+            HStack(spacing: 16) {
+                Button(isMuted ? "🔇 音效关" : "🔊 音效开") {
+                    isMuted.toggle()
+                    SoundEngine.shared.isMuted = isMuted
+                }
+                Button(isMusicOn ? "🎵 音乐开" : "🎵 音乐关") {
+                    isMusicOn.toggle()
+                    MusicEngine.shared.isEnabled = isMusicOn
+                }
+                .opacity(isMusicOn ? 1.0 : 0.55)
             }
             .font(.callout)
 
