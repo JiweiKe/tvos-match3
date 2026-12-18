@@ -1,0 +1,242 @@
+// 改动记录：2026-12-18 新建游戏逻辑（8x8 交换/三消/下落补充/连锁/计分/30 步）
+import Foundation
+import SwiftUI
+
+@MainActor
+final class GameViewModel: ObservableObject {
+    static let size = 8
+    static let maxMoves = 30
+
+    /// 棋盘 [行][列]；消除动画期间被消格为 nil，随后下落补充。
+    @Published private(set) var board: [[Tile?]] = []
+    @Published private(set) var score = 0
+    @Published private(set) var movesLeft = GameViewModel.maxMoves
+    @Published private(set) var selected: Position?
+    @Published private(set) var isResolving = false
+    @Published private(set) var message = "方向键移动，Select 选中，再选相邻棋子交换"
+
+    var isGameOver: Bool { movesLeft <= 0 && !isResolving }
+
+    init() {
+        board = Self.makeBoard()
+    }
+
+    func restart() {
+        guard !isResolving else { return }
+        board = Self.makeBoard()
+        score = 0
+        movesLeft = Self.maxMoves
+        selected = nil
+        message = "新局开始：30 步内尽量多得分"
+    }
+
+    /// Select 按下：第一次选中，第二次若相邻则交换，若不相邻则改选。
+    func select(at position: Position) {
+        guard !isResolving, !isGameOver else { return }
+        guard let first = selected else {
+            selected = position
+            message = "已选中，再选相邻棋子交换"
+            return
+        }
+        if first == position {
+            selected = nil
+            message = "已取消选中"
+        } else if first.isAdjacent(to: position) {
+            selected = nil
+            Task { await attemptSwap(first, position) }
+        } else {
+            selected = position
+            message = "已改选，再选相邻棋子交换"
+        }
+    }
+
+    // MARK: - 交换与连锁消除
+
+    private func attemptSwap(_ a: Position, _ b: Position) async {
+        isResolving = true
+        swapTiles(a, b)
+        try? await Task.sleep(nanoseconds: 220_000_000)
+
+        if Self.findMatches(in: board).isEmpty {
+            swapTiles(a, b)
+            message = "这样换不能消除，已换回"
+            isResolving = false
+            return
+        }
+
+        movesLeft -= 1
+        await resolveCascades()
+        isResolving = false
+
+        if movesLeft <= 0 {
+            message = "步数用完，最终得分 \(score)。选「再来一局」重开"
+        } else if !Self.hasPossibleMove(in: board) {
+            board = Self.makeBoard()
+            message = "无路可走，棋盘已重洗（不扣步数）"
+        } else {
+            message = "方向键移动，Select 选中，再选相邻棋子交换"
+        }
+    }
+
+    /// 反复消除→下落补充，直到没有新匹配；连锁层数越高得分倍率越高。
+    private func resolveCascades() async {
+        var combo = 1
+        while true {
+            let matched = Self.findMatches(in: board)
+            if matched.isEmpty { break }
+
+            let gained = matched.count * 10 * combo
+            score += gained
+            message = combo > 1
+                ? "连锁 x\(combo)！消除 \(matched.count) 颗，+\(gained) 分"
+                : "消除 \(matched.count) 颗，+\(gained) 分"
+
+            withAnimation(.easeIn(duration: 0.18)) {
+                for pos in matched {
+                    board[pos.row][pos.col] = nil
+                }
+            }
+            try? await Task.sleep(nanoseconds: 240_000_000)
+
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                applyGravityAndRefill()
+            }
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            combo += 1
+        }
+    }
+
+    private func swapTiles(_ a: Position, _ b: Position) {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+            let tmp = board[a.row][a.col]
+            board[a.row][a.col] = board[b.row][b.col]
+            board[b.row][b.col] = tmp
+        }
+    }
+
+    /// 每列非空棋子沉底，顶部空位随机补新棋子。
+    private func applyGravityAndRefill() {
+        for col in 0..<Self.size {
+            var survivors: [Tile] = []
+            for row in stride(from: Self.size - 1, through: 0, by: -1) {
+                if let tile = board[row][col] {
+                    survivors.append(tile)
+                }
+            }
+            for row in stride(from: Self.size - 1, through: 0, by: -1) {
+                let indexFromBottom = Self.size - 1 - row
+                if indexFromBottom < survivors.count {
+                    board[row][col] = survivors[indexFromBottom]
+                } else {
+                    board[row][col] = Tile(kind: .random)
+                }
+            }
+        }
+    }
+
+    // MARK: - 棋盘生成与匹配判定（纯函数，便于单测）
+
+    /// 生成无现成匹配、且至少有一步可走的初始棋盘。
+    static func makeBoard() -> [[Tile?]] {
+        while true {
+            var grid: [[Tile?]] = Array(
+                repeating: Array(repeating: nil, count: size),
+                count: size
+            )
+            for row in 0..<size {
+                for col in 0..<size {
+                    var kind = TileKind.random
+                    // 避开与左两颗/上两颗同色，避免开局自消。
+                    while (col >= 2
+                            && grid[row][col - 1]?.kind == kind
+                            && grid[row][col - 2]?.kind == kind)
+                        || (row >= 2
+                            && grid[row - 1][col]?.kind == kind
+                            && grid[row - 2][col]?.kind == kind) {
+                        kind = .random
+                    }
+                    grid[row][col] = Tile(kind: kind)
+                }
+            }
+            if hasPossibleMove(in: grid) {
+                return grid
+            }
+        }
+    }
+
+    /// 找出所有横/竖三连及以上的位置。
+    static func findMatches(in grid: [[Tile?]]) -> Set<Position> {
+        var matched: Set<Position> = []
+
+        // 横向
+        for row in 0..<size {
+            var col = 0
+            while col < size {
+                guard let kind = grid[row][col]?.kind else {
+                    col += 1
+                    continue
+                }
+                var end = col
+                while end + 1 < size && grid[row][end + 1]?.kind == kind {
+                    end += 1
+                }
+                if end - col + 1 >= 3 {
+                    for c in col...end {
+                        matched.insert(Position(row: row, col: c))
+                    }
+                }
+                col = end + 1
+            }
+        }
+
+        // 纵向
+        for col in 0..<size {
+            var row = 0
+            while row < size {
+                guard let kind = grid[row][col]?.kind else {
+                    row += 1
+                    continue
+                }
+                var end = row
+                while end + 1 < size && grid[end + 1][col]?.kind == kind {
+                    end += 1
+                }
+                if end - row + 1 >= 3 {
+                    for r in row...end {
+                        matched.insert(Position(row: r, col: col))
+                    }
+                }
+                row = end + 1
+            }
+        }
+        return matched
+    }
+
+    /// 是否存在一次交换能形成匹配（逐对试换右/下邻居）。
+    static func hasPossibleMove(in grid: [[Tile?]]) -> Bool {
+        var copy = grid
+        let directions = [(0, 1), (1, 0)]
+        for row in 0..<size {
+            for col in 0..<size {
+                for (dr, dc) in directions {
+                    let r2 = row + dr
+                    let c2 = col + dc
+                    guard r2 < size, c2 < size else { continue }
+                    copy.swapAt(row, col, r2, c2)
+                    let found = !findMatches(in: copy).isEmpty
+                    copy.swapAt(row, col, r2, c2)
+                    if found { return true }
+                }
+            }
+        }
+        return false
+    }
+}
+
+private extension Array where Element == [Tile?] {
+    mutating func swapAt(_ r1: Int, _ c1: Int, _ r2: Int, _ c2: Int) {
+        let tmp = self[r1][c1]
+        self[r1][c1] = self[r2][c2]
+        self[r2][c2] = tmp
+    }
+}

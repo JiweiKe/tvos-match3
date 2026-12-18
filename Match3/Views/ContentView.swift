@@ -1,0 +1,161 @@
+// 改动记录：2026-12-18 新建主界面（8x8 棋盘焦点引擎 + 计分/步数侧栏）
+// 改动记录：2026-12-18 卡通动物风：蓝天渐变+云朵背景、深蓝棋盘底、侧栏白色圆角卡片
+import SwiftUI
+
+struct ContentView: View {
+    @StateObject private var game = GameViewModel()
+    @FocusState private var focusedPosition: Position?
+
+    var body: some View {
+        ZStack {
+            skyBackground
+            HStack(alignment: .center, spacing: 64) {
+                boardView
+                sidePanel
+            }
+            .padding(56)
+        }
+        .onAppear {
+            // 初始焦点落在棋盘中心附近，遥控器方向键即可移动光标。
+            focusedPosition = Position(row: 3, col: 3)
+        }
+    }
+
+    // MARK: - 背景（蓝天 + 云朵）
+
+    private var skyBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.10, green: 0.65, blue: 0.98),
+                         Color(red: 0.35, green: 0.85, blue: 1.00),
+                         Color(red: 0.65, green: 0.95, blue: 1.00)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            cloud(width: 340).offset(x: -640, y: -380)
+            cloud(width: 240).offset(x: 700, y: -420)
+            cloud(width: 420).offset(x: 560, y: 420)
+            cloud(width: 200).offset(x: -760, y: 360)
+        }
+        .ignoresSafeArea()
+    }
+
+    /// 三个椭圆拼一朵蓬松云。
+    private func cloud(width: CGFloat) -> some View {
+        ZStack {
+            Ellipse().frame(width: width, height: width * 0.34)
+            Ellipse().frame(width: width * 0.55, height: width * 0.42)
+                .offset(x: -width * 0.18, y: -width * 0.10)
+            Ellipse().frame(width: width * 0.45, height: width * 0.36)
+                .offset(x: width * 0.22, y: -width * 0.07)
+        }
+        .foregroundStyle(.white.opacity(0.85))
+        .blur(radius: 2)
+    }
+
+    // MARK: - 棋盘
+
+    private var boardView: some View {
+        VStack(spacing: 10) {
+            ForEach(0..<GameViewModel.size, id: \.self) { row in
+                HStack(spacing: 10) {
+                    ForEach(0..<GameViewModel.size, id: \.self) { col in
+                        cell(row: row, col: col)
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .background(
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .fill(Color(red: 0.04, green: 0.10, blue: 0.30).opacity(0.92))
+                .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .strokeBorder(.white.opacity(0.35), lineWidth: 3)
+        }
+    }
+
+    /// 每格是一个 Button：方向键由焦点引擎在格子间移动光标，
+    /// Select 触发按钮即选中/交换。消除动画中禁用，避免误触。
+    private func cell(row: Int, col: Int) -> some View {
+        let position = Position(row: row, col: col)
+        let tile = game.board[row][col]
+        return Button {
+            game.select(at: position)
+        } label: {
+            TileView(tile: tile, isSelected: game.selected == position)
+                .id(tile?.id)
+        }
+        .buttonStyle(.plain)
+        .focused($focusedPosition, equals: position)
+        .disabled(game.isResolving || game.isGameOver)
+        .accessibilityLabel(tile.map { "\($0.kind.displayName)，第\(row + 1)行第\(col + 1)列" }
+                            ?? "空格")
+    }
+
+    // MARK: - 侧栏（白色圆角卡片）
+
+    private var sidePanel: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Text("🐾 消消乐")
+                .font(.system(size: 64, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
+
+            statCard(title: "得分", value: "\(game.score)")
+            statCard(title: "剩余步数", value: "\(game.movesLeft) / \(GameViewModel.maxMoves)")
+
+            Text(game.message)
+                .font(.title3.weight(.medium))
+                .foregroundStyle(Color(red: 0.10, green: 0.30, blue: 0.55))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 96, alignment: .topLeading)
+
+            Button {
+                game.restart()
+                focusedPosition = Position(row: 3, col: 3)
+            } label: {
+                Text(game.isGameOver ? "再来一局" : "重新开始")
+                    .font(.title2.weight(.bold))
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 16)
+            }
+            .disabled(game.isResolving)
+
+            Text("遥控器：方向键移动光标，Select 选中/交换。\n三只以上同种动物相连消除，连锁有倍率加分。")
+                .font(.callout)
+                .foregroundStyle(Color(red: 0.15, green: 0.35, blue: 0.60).opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(36)
+        .frame(width: 500, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 36, style: .continuous)
+                .fill(.white.opacity(0.88))
+                .shadow(color: .black.opacity(0.20), radius: 20, y: 10)
+        )
+    }
+
+    private func statCard(title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+                .foregroundStyle(Color(red: 0.20, green: 0.40, blue: 0.65))
+            Spacer()
+            Text(value)
+                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
+                .contentTransition(.numericText())
+                .animation(.easeInOut(duration: 0.25), value: value)
+        }
+        .font(.title2.weight(.semibold))
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+        .background(Color(red: 0.85, green: 0.94, blue: 1.00),
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+#Preview {
+    ContentView()
+}
