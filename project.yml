@@ -1,5 +1,6 @@
 # 改动记录：2026-12-18 新建 xcodegen 工程描述（tvOS 17+，供 GitHub Actions 生成 .xcodeproj 后编译）
 # 改动记录：2026-12-18 配置 Brand Assets App 图标
+# 改动记录：2026-12-18 修图标结构（1280 独立 App Store imagestack、400 栈补 800x480 2x、Front/Back 双层）并声明 CFBundleIcons
 name: Match3
 options:
   bundleIdPrefix: com.example
@@ -19,6 +20,8 @@ targets:
       path: Match3/Info.plist
       properties:
         CFBundleDisplayName: 消消乐
+        CFBundleIcons:
+          CFBundlePrimaryIcon: "App Icon & Top Shelf Image"
         UILaunchStoryboardName: ""
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
