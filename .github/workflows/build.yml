@@ -1,6 +1,7 @@
 # 改动记录：2026-12-18 新建 GitHub Actions tvOS 未签名编译验证
 # 改动记录：2026-12-18 改真机 arm64（appletvos）未签名编译，打包未签名 IPA 并发 GitHub Release，供 atvloadly 免费账号签名侧载
 # 改动记录：2026-12-18 加 concurrency 取消旧排队，只编最新提交（macOS 构建机排队久）
+# 改动记录：2026-12-19 runs-on 改 macos-15-intel（macos-latest 排队久）
 name: Build tvOS
 
 concurrency:
@@ -17,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
