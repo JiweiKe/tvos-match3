@@ -6,6 +6,7 @@
 // 改动记录：2026-12-18 焦点改单容器手动光标（全屏一个 Button 收 Select+onMoveCommand，格子/侧栏按钮不再各自 focusable，方向键只处理一次）
 // 改动记录：2026-12-18 侧栏重排防溢出（主题2x2网格、字号缩小、提示限2行、重开按钮补样式与焦点）
 // 改动记录：2026-12-18 焦点修复：统一 FocusTarget+onMoveCommand 手动导航（最右列右键进侧栏、侧栏左键回棋盘）；侧栏按钮深蓝底白字+焦点描边放大；游戏结束自动落焦再来一局
+// 改动记录：2026-12-18 接入手柄（GamepadController 十字键/左摇杆/A 键映射到同一 move/activate；遥控器仍走 onMoveCommand）
 import SwiftUI
 
 /// 全屏统一焦点目标：棋盘格子与侧栏按钮共用一个 FocusState，
@@ -20,6 +21,7 @@ enum FocusTarget: Hashable {
 
 struct ContentView: View {
     @StateObject private var game = GameViewModel()
+    @StateObject private var gamepad = GamepadController()
     @State private var cursor: FocusTarget = .board(Position(row: 3, col: 3))
     /// 离开棋盘前最后停留的格子，从侧栏按左键回到这里。
     @State private var lastBoardPosition = Position(row: 3, col: 3)
@@ -54,6 +56,10 @@ struct ContentView: View {
                 focusSoundReady = true
             }
             MusicEngine.shared.start()
+            // 手柄十字键/左摇杆/A 键与遥控器共用同一套光标逻辑。
+            gamepad.onMove = { direction in move(direction) }
+            gamepad.onActivate = { activate() }
+            gamepad.start()
         }
         .onChange(of: scenePhase) { _, phase in
             // 退到后台暂停音乐，回前台续播。
@@ -213,7 +219,7 @@ struct ContentView: View {
             }
             .font(.system(size: 27))
 
-            Text("方向键移动，Select 选中/交换，连三消除。")
+            Text("方向键/手柄移动，Select/A 选中/交换，连三消除。")
                 .font(.system(size: 24))
                 .foregroundStyle(Color(red: 0.15, green: 0.35, blue: 0.60).opacity(0.75))
                 .lineLimit(2)
