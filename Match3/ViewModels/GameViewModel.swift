@@ -1,3 +1,4 @@
+// 改动记录：2026-12-18 死局检查统一入口（消除结算后+无效交换换回后都查 hasPossibleMove，无路保留原棋子洗牌重排并提示，不扣步数）
 // 改动记录：2026-12-18 新建游戏逻辑（8x8 交换/三消/下落补充/连锁/计分/30 步）
 // 改动记录：2026-12-18 接入合成声效（选中/交换/消除/无效/结束）
 // 改动记录：2026-12-18 消除动画阶段（放大淡出+粒子迸溅约0.28s再移除，连锁更夸张+横幅）；
@@ -90,6 +91,7 @@ final class GameViewModel: ObservableObject {
             swapping = []
             message = "这样换不能消除，已换回"
             isResolving = false
+            checkDeadBoard()
             return
         }
         swapping = []
@@ -101,14 +103,41 @@ final class GameViewModel: ObservableObject {
         if movesLeft <= 0 {
             SoundEngine.shared.gameOver()
             message = "步数用完，最终得分 \(score)。选「再来一局」重开"
-        } else if !Self.hasPossibleMove(in: board) {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                board = Self.makeBoard()
-            }
-            message = "无路可走，棋盘已重洗（不扣步数）"
-        } else {
+        } else if !checkDeadBoard() {
             message = "方向键移动，Select 选中，再选相邻棋子交换"
         }
+    }
+
+    /// 死局检测：无任何可消除交换时自动重洗（保留原棋子种类洗牌重排，
+    /// 保证无现成匹配且有路可走）并提示，不扣步数。返回是否重洗了。
+    @discardableResult
+    private func checkDeadBoard() -> Bool {
+        guard movesLeft > 0, !Self.hasPossibleMove(in: board) else { return false }
+        SoundEngine.shared.pop(combo: 1)
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            board = Self.reshuffled(board)
+        }
+        selected = nil
+        message = "无路可走，棋盘已自动重洗（不扣步数）"
+        return true
+    }
+
+    /// 把现有棋子洗牌重排，直到无现成三连且至少有一步可走；
+    /// 多次洗不出（极罕见）则生成新棋盘兜底。
+    static func reshuffled(_ grid: [[Tile?]]) -> [[Tile?]] {
+        let kinds = grid.flatMap { $0 }.compactMap { $0?.kind }
+        guard kinds.count == size * size else { return makeBoard() }
+        for _ in 0..<200 {
+            var shuffled = kinds.shuffled()
+            var next: [[Tile?]] = []
+            for _ in 0..<size {
+                next.append((0..<size).map { _ in Tile(kind: shuffled.removeLast()) })
+            }
+            if findMatches(in: next).isEmpty, hasPossibleMove(in: next) {
+                return next
+            }
+        }
+        return makeBoard()
     }
 
     /// 反复消除→下落补充，直到没有新匹配；连锁层数越高得分倍率越高。
