@@ -1,11 +1,13 @@
 // 改动记录：2026-12-18 新建棋子视图（焦点放大/选中描边/消除过渡）
 // 改动记录：2026-12-18 卡通动物风：动物 emoji + 径向高光圆润底、顶部反光、选中黄框
+// 改动记录：2026-12-18 棋子 emoji 随主题切换
 import SwiftUI
 
 /// 单颗棋子的外观。焦点状态由 tvOS 焦点引擎驱动（遥控器方向键移动）。
 struct TileView: View {
     let tile: Tile?
     let isSelected: Bool
+    var theme: TileTheme = .animals
 
     @Environment(\.isFocused) private var isFocused
 
@@ -20,7 +22,7 @@ struct TileView: View {
                     .frame(width: 56, height: 26)
                     .offset(y: -28)
                     .blur(radius: 3)
-                Text(tile.kind.emoji)
+                Text(theme.face(for: tile.kind).emoji)
                     .font(.system(size: 54))
                     .shadow(color: .black.opacity(0.30), radius: 2, y: 2)
             }

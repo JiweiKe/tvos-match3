@@ -1,10 +1,15 @@
 // 改动记录：2026-12-18 新建主界面（8x8 棋盘焦点引擎 + 计分/步数侧栏）
 // 改动记录：2026-12-18 卡通动物风：蓝天渐变+云朵背景、深蓝棋盘底、侧栏白色圆角卡片
+// 改动记录：2026-12-18 主题切换+静音开关；云朵裁剪防白色椭圆溢出到侧栏右侧
 import SwiftUI
 
 struct ContentView: View {
     @StateObject private var game = GameViewModel()
     @FocusState private var focusedPosition: Position?
+    @AppStorage("match3Theme") private var themeRaw = TileTheme.animals.rawValue
+    @State private var isMuted = SoundEngine.shared.isMuted
+
+    private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
 
     var body: some View {
         ZStack {
@@ -33,10 +38,9 @@ struct ContentView: View {
                 endPoint: .bottom
             )
             cloud(width: 340).offset(x: -640, y: -380)
-            cloud(width: 240).offset(x: 700, y: -420)
-            cloud(width: 420).offset(x: 560, y: 420)
             cloud(width: 200).offset(x: -760, y: 360)
         }
+        .clipped()
         .ignoresSafeArea()
     }
 
@@ -49,7 +53,7 @@ struct ContentView: View {
             Ellipse().frame(width: width * 0.45, height: width * 0.36)
                 .offset(x: width * 0.22, y: -width * 0.07)
         }
-        .foregroundStyle(.white.opacity(0.85))
+        .foregroundStyle(.white.opacity(0.55))
         .blur(radius: 2)
     }
 
@@ -85,13 +89,13 @@ struct ContentView: View {
         return Button {
             game.select(at: position)
         } label: {
-            TileView(tile: tile, isSelected: game.selected == position)
+            TileView(tile: tile, isSelected: game.selected == position, theme: theme)
                 .id(tile?.id)
         }
         .buttonStyle(.plain)
         .focused($focusedPosition, equals: position)
         .disabled(game.isResolving || game.isGameOver)
-        .accessibilityLabel(tile.map { "\($0.kind.displayName)，第\(row + 1)行第\(col + 1)列" }
+        .accessibilityLabel(tile.map { "\(theme.face(for: $0.kind).name)，第\(row + 1)行第\(col + 1)列" }
                             ?? "空格")
     }
 
@@ -123,7 +127,20 @@ struct ContentView: View {
             }
             .disabled(game.isResolving)
 
-            Text("遥控器：方向键移动光标，Select 选中/交换。\n三只以上同种动物相连消除，连锁有倍率加分。")
+            HStack(spacing: 16) {
+                ForEach(TileTheme.allCases) { item in
+                    Button(item.title) { themeRaw = item.rawValue }
+                        .font(.callout.weight(theme == item ? .bold : .regular))
+                        .opacity(theme == item ? 1.0 : 0.55)
+                }
+            }
+            Button(isMuted ? "🔇 已静音" : "🔊 音效开") {
+                isMuted.toggle()
+                SoundEngine.shared.isMuted = isMuted
+            }
+            .font(.callout)
+
+            Text("遥控器：方向键移动光标，Select 选中/交换。\n三只以上同种棋子相连消除，连锁有倍率加分。")
                 .font(.callout)
                 .foregroundStyle(Color(red: 0.15, green: 0.35, blue: 0.60).opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)

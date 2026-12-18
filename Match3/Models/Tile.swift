@@ -1,5 +1,6 @@
 // 改动记录：2026-12-18 新建棋子模型（6 种颜色/符号、棋盘坐标）
 // 改动记录：2026-12-18 卡通动物风：棋子改动物 emoji + 高光底色（狐狸/熊/青蛙/猫头鹰/猫/兔）
+// 改动记录：2026-12-18 新增主题（动物/水果/蔬菜/海洋），emoji 与名称随主题切换
 import SwiftUI
 
 /// 棋盘坐标（行、列均从 0 开始）。
@@ -9,6 +10,36 @@ struct Position: Hashable {
 
     func isAdjacent(to other: Position) -> Bool {
         abs(row - other.row) + abs(col - other.col) == 1
+    }
+}
+
+
+/// 棋子主题，侧栏可切换，UserDefaults 记住选择。
+enum TileTheme: String, CaseIterable, Identifiable {
+    case animals, fruits, vegetables, ocean
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .animals: return "🐾 动物"
+        case .fruits: return "🍎 水果"
+        case .vegetables: return "🥕 蔬菜"
+        case .ocean: return "🐠 海洋"
+        }
+    }
+    /// 每种棋子（按 TileKind 顺序）在本主题下的 emoji 与名称。
+    func face(for kind: TileKind) -> (emoji: String, name: String) {
+        let faces: [(String, String)]
+        switch self {
+        case .animals:
+            faces = [("🦊","狐狸"),("🐻","熊"),("🐸","青蛙"),("🐱","猫"),("🦉","猫头鹰"),("🐰","兔子")]
+        case .fruits:
+            faces = [("🍎","苹果"),("🫐","蓝莓"),("🍐","梨"),("🍋","柠檬"),("🍇","葡萄"),("🍊","橙子")]
+        case .vegetables:
+            faces = [("🍅","番茄"),("🍆","茄子"),("🥦","西兰花"),("🌽","玉米"),("🧅","洋葱"),("🥕","胡萝卜")]
+        case .ocean:
+            faces = [("🦀","螃蟹"),("🐳","鲸鱼"),("🐢","海龟"),("⭐","海星"),("🐙","章鱼"),("🐠","热带鱼")]
+        }
+        return faces[kind.rawValue]
     }
 }
 

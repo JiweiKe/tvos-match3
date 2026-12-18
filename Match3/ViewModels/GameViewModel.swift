@@ -1,4 +1,5 @@
 // 改动记录：2026-12-18 新建游戏逻辑（8x8 交换/三消/下落补充/连锁/计分/30 步）
+// 改动记录：2026-12-18 接入合成声效（选中/交换/消除/无效/结束）
 import Foundation
 import SwiftUI
 
@@ -34,6 +35,7 @@ final class GameViewModel: ObservableObject {
     func select(at position: Position) {
         guard !isResolving, !isGameOver else { return }
         guard let first = selected else {
+            SoundEngine.shared.select()
             selected = position
             message = "已选中，再选相邻棋子交换"
             return
@@ -45,6 +47,7 @@ final class GameViewModel: ObservableObject {
             selected = nil
             Task { await attemptSwap(first, position) }
         } else {
+            SoundEngine.shared.select()
             selected = position
             message = "已改选，再选相邻棋子交换"
         }
@@ -54,10 +57,12 @@ final class GameViewModel: ObservableObject {
 
     private func attemptSwap(_ a: Position, _ b: Position) async {
         isResolving = true
+        SoundEngine.shared.swap()
         swapTiles(a, b)
         try? await Task.sleep(nanoseconds: 220_000_000)
 
         if Self.findMatches(in: board).isEmpty {
+            SoundEngine.shared.invalid()
             swapTiles(a, b)
             message = "这样换不能消除，已换回"
             isResolving = false
@@ -69,6 +74,7 @@ final class GameViewModel: ObservableObject {
         isResolving = false
 
         if movesLeft <= 0 {
+            SoundEngine.shared.gameOver()
             message = "步数用完，最终得分 \(score)。选「再来一局」重开"
         } else if !Self.hasPossibleMove(in: board) {
             board = Self.makeBoard()
@@ -85,6 +91,7 @@ final class GameViewModel: ObservableObject {
             let matched = Self.findMatches(in: board)
             if matched.isEmpty { break }
 
+            SoundEngine.shared.pop(combo: combo)
             let gained = matched.count * 10 * combo
             score += gained
             message = combo > 1

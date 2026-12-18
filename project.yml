@@ -1,4 +1,5 @@
 # 改动记录：2026-12-18 新建 xcodegen 工程描述（tvOS 17+，供 GitHub Actions 生成 .xcodeproj 后编译）
+# 改动记录：2026-12-18 配置 Brand Assets App 图标
 name: Match3
 options:
   bundleIdPrefix: com.example
@@ -29,7 +30,7 @@ targets:
         SWIFT_VERSION: "5.9"
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         ENABLE_PREVIEWS: "YES"
 schemes:
   Match3:
