@@ -1,6 +1,7 @@
 // 改动记录：2026-12-18 新建主界面（8x8 棋盘焦点引擎 + 计分/步数侧栏）
 // 改动记录：2026-12-18 卡通动物风：蓝天渐变+云朵背景、深蓝棋盘底、侧栏白色圆角卡片
 // 改动记录：2026-12-18 主题切换+静音开关；云朵裁剪防白色椭圆溢出到侧栏右侧
+// 改动记录：2026-12-18 消除/交换/下落动画接线（matchedGeometry+连锁横幅）；焦点移动木琴声
 import SwiftUI
 
 struct ContentView: View {
@@ -8,6 +9,10 @@ struct ContentView: View {
     @FocusState private var focusedPosition: Position?
     @AppStorage("match3Theme") private var themeRaw = TileTheme.animals.rawValue
     @State private var isMuted = SoundEngine.shared.isMuted
+    /// 棋子跨格滑动（交换/下落）的 matchedGeometry 命名空间。
+    @Namespace private var tileNamespace
+    /// 开局自动落焦不发声，落焦稳定后再启用焦点声。
+    @State private var focusSoundReady = false
 
     private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
 
@@ -23,6 +28,14 @@ struct ContentView: View {
         .onAppear {
             // 初始焦点落在棋盘中心附近，遥控器方向键即可移动光标。
             focusedPosition = Position(row: 3, col: 3)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                focusSoundReady = true
+            }
+        }
+        .onChange(of: focusedPosition) { _, newValue in
+            // 焦点在棋盘上移动时轻响一声木琴音（音高随位置走五声音阶）。
+            guard focusSoundReady, let newValue, !game.isResolving else { return }
+            SoundEngine.shared.focusMove(row: newValue.row, col: newValue.col)
         }
     }
 
@@ -79,6 +92,28 @@ struct ContentView: View {
             RoundedRectangle(cornerRadius: 32, style: .continuous)
                 .strokeBorder(.white.opacity(0.35), lineWidth: 3)
         }
+        .overlay {
+            if let banner = game.comboBanner {
+                comboBannerView(banner)
+            }
+        }
+    }
+
+    /// 消除时棋盘中央浮现的得分/连锁横幅，连锁越高字越大。
+    private func comboBannerView(_ banner: ComboBanner) -> some View {
+        Text(banner.combo > 1 ? "连锁 x\(banner.combo)  +\(banner.gained)" : "+\(banner.gained)")
+            .font(.system(size: 54 + CGFloat(min(banner.combo - 1, 3)) * 14,
+                          weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .shadow(color: Color(red: 0.95, green: 0.45, blue: 0.05).opacity(0.9),
+                    radius: 10, y: 4)
+            .padding(.horizontal, 44)
+            .padding(.vertical, 18)
+            .background(Color(red: 0.05, green: 0.20, blue: 0.45).opacity(0.55),
+                        in: Capsule())
+            .id(banner.id)
+            .transition(.scale(scale: 0.5).combined(with: .opacity))
+            .allowsHitTesting(false)
     }
 
     /// 每格是一个 Button：方向键由焦点引擎在格子间移动光标，
@@ -89,8 +124,13 @@ struct ContentView: View {
         return Button {
             game.select(at: position)
         } label: {
-            TileView(tile: tile, isSelected: game.selected == position, theme: theme)
-                .id(tile?.id)
+            TileView(tile: tile,
+                     isSelected: game.selected == position,
+                     theme: theme,
+                     isClearing: game.clearing.contains(position),
+                     clearingCombo: game.clearingCombo,
+                     isSwapping: game.swapping.contains(position),
+                     namespace: tileNamespace)
         }
         .buttonStyle(.plain)
         .focused($focusedPosition, equals: position)

@@ -1,7 +1,16 @@
 // 改动记录：2026-12-18 新建游戏逻辑（8x8 交换/三消/下落补充/连锁/计分/30 步）
 // 改动记录：2026-12-18 接入合成声效（选中/交换/消除/无效/结束）
+// 改动记录：2026-12-18 消除动画阶段（放大淡出+粒子迸溅约0.28s再移除，连锁更夸张+横幅）；
+//             交换/下落靠 matchedGeometry 跨格滑动，新棋子从上方滑入
 import Foundation
 import SwiftUI
+
+/// 连锁横幅（棋盘中央浮现的「连锁 xN +分」），id 变化触发过渡动画。
+struct ComboBanner: Identifiable, Equatable {
+    let id = UUID()
+    let combo: Int
+    let gained: Int
+}
 
 @MainActor
 final class GameViewModel: ObservableObject {
@@ -15,6 +24,13 @@ final class GameViewModel: ObservableObject {
     @Published private(set) var selected: Position?
     @Published private(set) var isResolving = false
     @Published private(set) var message = "方向键移动，Select 选中，再选相邻棋子交换"
+    /// 正在消除动画中的格子（放大淡出+粒子），动画结束才真正置 nil。
+    @Published private(set) var clearing: Set<Position> = []
+    /// 当前消除的连锁层数，层数越高动画越夸张。
+    @Published private(set) var clearingCombo = 1
+    /// 正在交换的两格（轻微放大，配合滑动）。
+    @Published private(set) var swapping: Set<Position> = []
+    @Published private(set) var comboBanner: ComboBanner?
 
     var isGameOver: Bool { movesLeft <= 0 && !isResolving }
 
@@ -24,7 +40,12 @@ final class GameViewModel: ObservableObject {
 
     func restart() {
         guard !isResolving else { return }
-        board = Self.makeBoard()
+        clearing = []
+        swapping = []
+        comboBanner = nil
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            board = Self.makeBoard()
+        }
         score = 0
         movesLeft = Self.maxMoves
         selected = nil
@@ -58,16 +79,20 @@ final class GameViewModel: ObservableObject {
     private func attemptSwap(_ a: Position, _ b: Position) async {
         isResolving = true
         SoundEngine.shared.swap()
+        swapping = [a, b]
         swapTiles(a, b)
-        try? await Task.sleep(nanoseconds: 220_000_000)
+        try? await Task.sleep(nanoseconds: 300_000_000)
 
         if Self.findMatches(in: board).isEmpty {
             SoundEngine.shared.invalid()
             swapTiles(a, b)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            swapping = []
             message = "这样换不能消除，已换回"
             isResolving = false
             return
         }
+        swapping = []
 
         movesLeft -= 1
         await resolveCascades()
@@ -77,7 +102,9 @@ final class GameViewModel: ObservableObject {
             SoundEngine.shared.gameOver()
             message = "步数用完，最终得分 \(score)。选「再来一局」重开"
         } else if !Self.hasPossibleMove(in: board) {
-            board = Self.makeBoard()
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                board = Self.makeBoard()
+            }
             message = "无路可走，棋盘已重洗（不扣步数）"
         } else {
             message = "方向键移动，Select 选中，再选相邻棋子交换"
@@ -98,23 +125,42 @@ final class GameViewModel: ObservableObject {
                 ? "连锁 x\(combo)！消除 \(matched.count) 颗，+\(gained) 分"
                 : "消除 \(matched.count) 颗，+\(gained) 分"
 
-            withAnimation(.easeIn(duration: 0.18)) {
+            // 消除动画阶段：棋子先放大+淡出+粒子迸溅（连锁越高越夸张、
+            // 时长略长），约 0.28s 后才真正移除。
+            clearingCombo = combo
+            let clearDuration = 0.28 + Double(min(combo - 1, 2)) * 0.05
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.7)) {
+                comboBanner = ComboBanner(combo: combo, gained: gained)
+            }
+            withAnimation(.easeOut(duration: clearDuration)) {
+                clearing = matched
+            }
+            try? await Task.sleep(nanoseconds: UInt64(clearDuration * 1_000_000_000) + 40_000_000)
+
+            withAnimation(.easeIn(duration: 0.12)) {
                 for pos in matched {
                     board[pos.row][pos.col] = nil
                 }
+                clearing = []
             }
-            try? await Task.sleep(nanoseconds: 240_000_000)
+            try? await Task.sleep(nanoseconds: 140_000_000)
 
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            // 下落补充：幸存棋子靠 matchedGeometry 平滑滑到新格，
+            // 新棋子从上方滑入，弹簧带一点回弹。
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                 applyGravityAndRefill()
             }
-            try? await Task.sleep(nanoseconds: 320_000_000)
+            try? await Task.sleep(nanoseconds: 440_000_000)
             combo += 1
+        }
+        withAnimation(.easeOut(duration: 0.25)) {
+            comboBanner = nil
         }
     }
 
     private func swapTiles(_ a: Position, _ b: Position) {
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+        // 两颗棋子靠 matchedGeometry 在两格之间平滑滑动互换。
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
             let tmp = board[a.row][a.col]
             board[a.row][a.col] = board[b.row][b.col]
             board[b.row][b.col] = tmp

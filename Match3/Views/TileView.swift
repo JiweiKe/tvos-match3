@@ -1,6 +1,8 @@
 // 改动记录：2026-12-18 新建棋子视图（焦点放大/选中描边/消除过渡）
 // 改动记录：2026-12-18 卡通动物风：动物 emoji + 径向高光圆润底、顶部反光、选中黄框
 // 改动记录：2026-12-18 棋子 emoji 随主题切换
+// 改动记录：2026-12-18 消除动画（放大+淡出+星星粒子迸溅，连锁更夸张）；
+//             matchedGeometry 跨格滑动（交换/下落），新棋子从上方滑入
 import SwiftUI
 
 /// 单颗棋子的外观。焦点状态由 tvOS 焦点引擎驱动（遥控器方向键移动）。
@@ -8,50 +10,83 @@ struct TileView: View {
     let tile: Tile?
     let isSelected: Bool
     var theme: TileTheme = .animals
+    /// 消除动画阶段：放大、淡出、粒子迸溅。
+    var isClearing = false
+    /// 连锁层数，越高放大倍数与粒子数越大。
+    var clearingCombo = 1
+    /// 交换中：轻微放大配合滑动。
+    var isSwapping = false
+    /// matchedGeometry 命名空间，让同一颗棋子跨格平滑移动。
+    var namespace: Namespace.ID?
 
     @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         ZStack {
+            // 空格底（棋子消除/下落期间露出的深蓝格）。
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(baseFill)
+                .fill(emptyFill)
+                .frame(width: 92, height: 92)
             if let tile {
-                // 顶部反光，营造参考图那种圆润高光感。
-                Ellipse()
-                    .fill(.white.opacity(0.35))
-                    .frame(width: 56, height: 26)
-                    .offset(y: -28)
-                    .blur(radius: 3)
-                Text(theme.face(for: tile.kind).emoji)
-                    .font(.system(size: 54))
-                    .shadow(color: .black.opacity(0.30), radius: 2, y: 2)
+                tileFace(tile)
+            }
+            if isClearing, let tile {
+                BurstView(color: tile.kind.lightColor, combo: clearingCombo)
             }
         }
         .frame(width: 92, height: 92)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: borderWidth)
         }
-        .scaleEffect(isFocused ? 1.12 : 1.0)
+        .scaleEffect(isFocused && !isClearing ? 1.12 : 1.0)
         .shadow(color: .black.opacity(isFocused ? 0.5 : 0.25),
                 radius: isFocused ? 14 : 4, y: 4)
         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isFocused)
         .animation(.easeInOut(duration: 0.15), value: isSelected)
-        .transition(.scale.combined(with: .opacity))
+        .zIndex(isClearing || isSwapping ? 2 : 1)
     }
 
-    /// 径向高光底：左上亮、边缘深；空格为深蓝棋盘格底。
-    private var baseFill: RadialGradient {
-        if let tile {
-            return RadialGradient(
-                colors: [tile.kind.lightColor, tile.kind.color],
-                center: UnitPoint(x: 0.35, y: 0.30),
-                startRadius: 6,
-                endRadius: 78
-            )
+    /// 棋子本体：高光底 + emoji。消除时放大淡出，交换时微放大。
+    private func tileFace(_ tile: Tile) -> some View {
+        let clearScale = 1.30 + CGFloat(min(clearingCombo - 1, 3)) * 0.16
+        let tilt = (tile.kind.rawValue % 2 == 0 ? 1.0 : -1.0)
+            * Double(min(clearingCombo, 3)) * 7.0
+        return ZStack {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RadialGradient(
+                    colors: [tile.kind.lightColor, tile.kind.color],
+                    center: UnitPoint(x: 0.35, y: 0.30),
+                    startRadius: 6,
+                    endRadius: 78
+                ))
+            // 顶部反光，营造参考图那种圆润高光感。
+            Ellipse()
+                .fill(.white.opacity(0.35))
+                .frame(width: 56, height: 26)
+                .offset(y: -28)
+                .blur(radius: 3)
+            Text(theme.face(for: tile.kind).emoji)
+                .font(.system(size: 54))
+                .shadow(color: .black.opacity(0.30), radius: 2, y: 2)
         }
-        return RadialGradient(
+        .frame(width: 92, height: 92)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .matchedTile(id: tile.id, in: namespace)
+        .scaleEffect(isClearing ? clearScale : (isSwapping ? 1.08 : 1.0))
+        .rotationEffect(.degrees(isClearing ? tilt : 0))
+        .opacity(isClearing ? 0 : 1)
+        .animation(.easeOut(duration: 0.28 + Double(min(clearingCombo - 1, 2)) * 0.05),
+                   value: isClearing)
+        .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isSwapping)
+        .transition(.asymmetric(
+            insertion: .offset(y: -160).combined(with: .opacity),
+            removal: .scale(scale: 1.35).combined(with: .opacity)
+        ))
+    }
+
+    private var emptyFill: RadialGradient {
+        RadialGradient(
             colors: [Color(red: 0.10, green: 0.18, blue: 0.38),
                      Color(red: 0.05, green: 0.10, blue: 0.26)],
             center: .center,
@@ -70,5 +105,64 @@ struct TileView: View {
         if isSelected { return 6 }
         if isFocused { return 4 }
         return 1
+    }
+}
+
+/// 消除粒子迸溅：星星/圆点向四周飞散 + 一圈扩散光环。
+/// 连锁越高粒子越多、飞得越远。出现即播放一次（约 0.3s）。
+private struct BurstView: View {
+    let color: Color
+    let combo: Int
+
+    @State private var progress: CGFloat = 0
+
+    private var count: Int { min(8 + combo * 4, 20) }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(color.opacity(0.85), lineWidth: 4)
+                .frame(width: 36 + progress * (90 + CGFloat(combo) * 22),
+                       height: 36 + progress * (90 + CGFloat(combo) * 22))
+                .opacity(Double(1 - progress))
+            ForEach(0..<count, id: \.self) { index in
+                particle(index)
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.30 + Double(min(combo - 1, 2)) * 0.05)) {
+                progress = 1
+            }
+        }
+    }
+
+    private func particle(_ index: Int) -> some View {
+        let angle = Double(index) / Double(count) * 2 * Double.pi
+            + (index % 2 == 0 ? 0.0 : 0.18)
+        let reach = (54.0 + Double(combo) * 11.0)
+            * (index % 3 == 0 ? 1.28 : (index % 3 == 1 ? 0.85 : 1.05))
+        let isStar = index % 3 == 0
+        return Text(isStar ? "✦" : "●")
+            .font(.system(size: isStar ? 20 + CGFloat(combo) * 3 : 9 + CGFloat(combo) * 2))
+            .foregroundStyle(index % 2 == 0 ? color : .white)
+            .shadow(color: color.opacity(0.8), radius: 4)
+            .scaleEffect(0.5 + progress * 0.9)
+            .rotationEffect(.degrees(Double(progress) * (index % 2 == 0 ? 120 : -120)))
+            .offset(x: CGFloat(cos(angle) * reach) * progress,
+                    y: CGFloat(sin(angle) * reach) * progress)
+            .opacity(Double(1 - progress))
+    }
+}
+
+private extension View {
+    /// 有命名空间时启用 matchedGeometry（跨格滑动），否则原样返回。
+    @ViewBuilder
+    func matchedTile(id: UUID, in namespace: Namespace.ID?) -> some View {
+        if let namespace {
+            matchedGeometryEffect(id: id, in: namespace)
+        } else {
+            self
+        }
     }
 }
