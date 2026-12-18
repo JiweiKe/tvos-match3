@@ -1,3 +1,4 @@
+// 改动记录：2026-12-18 光标跟手优化（动画 0.22s 弹簧→0.08s、非光标格去阴影、Equatable 跳过无关格重绘，连续按方向不拖）
 // 改动记录：2026-12-18 光标改手动状态传入（弃系统焦点引擎，防双重移动乱跳）
 // 改动记录：2026-12-18 新建棋子视图（焦点放大/选中描边/消除过渡）
 // 改动记录：2026-12-18 卡通动物风：动物 emoji + 径向高光圆润底、顶部反光、选中黄框
@@ -7,7 +8,17 @@
 import SwiftUI
 
 /// 单颗棋子的外观。焦点状态由 tvOS 焦点引擎驱动（遥控器方向键移动）。
-struct TileView: View {
+struct TileView: View, Equatable {
+    /// 光标移动时只有新旧两格变化，其余 62 格跳过重绘，连续按键跟手。
+    static func == (lhs: TileView, rhs: TileView) -> Bool {
+        lhs.tile == rhs.tile
+            && lhs.isSelected == rhs.isSelected
+            && lhs.theme == rhs.theme
+            && lhs.isClearing == rhs.isClearing
+            && lhs.clearingCombo == rhs.clearingCombo
+            && lhs.isSwapping == rhs.isSwapping
+            && lhs.isCursor == rhs.isCursor
+    }
     let tile: Tile?
     let isSelected: Bool
     var theme: TileTheme = .animals
@@ -40,11 +51,11 @@ struct TileView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: borderWidth)
         }
-        .scaleEffect(isCursor && !isClearing ? 1.12 : 1.0)
-        .shadow(color: .black.opacity(isCursor ? 0.5 : 0.25),
-                radius: isCursor ? 14 : 4, y: 4)
-        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isCursor)
-        .animation(.easeInOut(duration: 0.15), value: isSelected)
+        .scaleEffect(isCursor && !isClearing ? 1.09 : 1.0)
+        .shadow(color: .black.opacity(isCursor ? 0.5 : 0),
+                radius: isCursor ? 10 : 0, y: 4)
+        .animation(.easeOut(duration: 0.08), value: isCursor)
+        .animation(.easeOut(duration: 0.08), value: isSelected)
         .zIndex(isClearing || isSwapping ? 2 : 1)
     }
 

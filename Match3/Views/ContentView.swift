@@ -172,6 +172,7 @@ struct ContentView: View {
                      isSwapping: game.swapping.contains(position),
                      namespace: tileNamespace,
                      isCursor: cursor == .board(position))
+        .equatable()
         .accessibilityLabel(tile.map { "\(theme.face(for: $0.kind).name)，第\(row + 1)行第\(col + 1)列" }
                             ?? "空格")
     }
@@ -386,7 +387,7 @@ struct SidebarButtonStyle: ViewModifier {
             .scaleEffect(focused ? 1.10 : 1.0)
             .shadow(color: .black.opacity(focused ? 0.35 : 0.12),
                     radius: focused ? 14 : 4, y: 4)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
+            .animation(.easeOut(duration: 0.08), value: focused)
     }
 }
 
