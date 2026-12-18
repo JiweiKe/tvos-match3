@@ -1,3 +1,4 @@
+// 改动记录：2026-12-18 修选中抖动（描边定宽只变色、去选中动画，尺寸/布局不变）
 // 改动记录：2026-12-18 光标跟手优化（动画 0.22s 弹簧→0.08s、非光标格去阴影、Equatable 跳过无关格重绘，连续按方向不拖）
 // 改动记录：2026-12-18 光标改手动状态传入（弃系统焦点引擎，防双重移动乱跳）
 // 改动记录：2026-12-18 新建棋子视图（焦点放大/选中描边/消除过渡）
@@ -55,7 +56,6 @@ struct TileView: View, Equatable {
         .shadow(color: .black.opacity(isCursor ? 0.5 : 0),
                 radius: isCursor ? 10 : 0, y: 4)
         .animation(.easeOut(duration: 0.08), value: isCursor)
-        .animation(.easeOut(duration: 0.08), value: isSelected)
         .zIndex(isClearing || isSwapping ? 2 : 1)
     }
 
@@ -113,11 +113,8 @@ struct TileView: View, Equatable {
         return .white.opacity(0.18)
     }
 
-    private var borderWidth: CGFloat {
-        if isSelected { return 6 }
-        if isCursor { return 4 }
-        return 1
-    }
+    /// 描边定宽只变色：选中/光标切换不改变尺寸，避免画面抖动。
+    private var borderWidth: CGFloat { 4 }
 }
 
 /// 消除粒子迸溅：星星/圆点向四周飞散 + 一圈扩散光环。

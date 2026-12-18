@@ -7,6 +7,7 @@
 // 改动记录：2026-12-18 侧栏重排防溢出（主题2x2网格、字号缩小、提示限2行、重开按钮补样式与焦点）
 // 改动记录：2026-12-18 焦点修复：统一 FocusTarget+onMoveCommand 手动导航（最右列右键进侧栏、侧栏左键回棋盘）；侧栏按钮深蓝底白字+焦点描边放大；游戏结束自动落焦再来一局
 // 改动记录：2026-12-18 接入手柄（GamepadController 十字键/左摇杆/A 键映射到同一 move/activate；遥控器仍走 onMoveCommand）
+// 改动记录：2026-12-18 修点击抖动（全屏按钮去系统按压缩放效果）
 import SwiftUI
 
 /// 全屏统一焦点目标：棋盘格子与侧栏按钮共用一个 FocusState，
@@ -47,7 +48,7 @@ struct ContentView: View {
             .padding(56)
         }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NoPressEffectButtonStyle())
         .focusEffectDisabled()
         .onMoveCommand { direction in move(direction) }
         .onAppear {
@@ -359,6 +360,13 @@ struct ContentView: View {
         .padding(.vertical, 14)
         .background(Color(red: 0.85, green: 0.94, blue: 1.00),
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// 全屏容器按钮样式：无按压缩放/高亮动画，点击选中画面不抖。
+struct NoPressEffectButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
     }
 }
 
