@@ -11,6 +11,8 @@
 // 改动记录：2026-12-19 侧栏步数档位选择（20/30/40/50/无限，记住选择下局生效）
 // 改动记录：2026-12-19 修手柄 A 键选中后立即取消（A 键同时触发系统 Button 动作与
 //   GamepadController pressedChangedHandler 双路 activate，activate 入口加 300ms 防抖）
+// 改动记录：2026-12-19 10:40 步数按钮完整显示（紧凑内边距防截断）+点选立即按新步数重开；
+//   手柄方向与系统 onMoveCommand 双路去重，防光标乱走
 import SwiftUI
 
 /// 全屏统一焦点目标：棋盘格子与侧栏按钮共用一个 FocusState，
@@ -42,6 +44,11 @@ struct ContentView: View {
     @State private var focusSoundReady = false
     /// activate 防抖时间戳：手柄 A 键会双路触发（系统 Button + 手柄回调）。
     @State private var lastActivate = Date.distantPast
+    /// 方向来源去重：手柄方向可能同时经系统 onMoveCommand 与 GameController 回调到达。
+    @State private var lastMoveAt = Date.distantPast
+    @State private var lastMoveDirection: MoveCommandDirection?
+    @State private var lastMoveWasGamepad = false
+    @State private var lastGamepadMoveAt = Date.distantPast
 
     private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
 
@@ -58,7 +65,7 @@ struct ContentView: View {
         }
         .buttonStyle(NoPressEffectButtonStyle())
         .focusEffectDisabled()
-        .onMoveCommand { direction in move(direction) }
+        .onMoveCommand { direction in move(direction, fromGamepad: false) }
         .onAppear {
             // 初始焦点落在棋盘中心附近，遥控器方向键即可移动光标。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -66,7 +73,7 @@ struct ContentView: View {
             }
             MusicEngine.shared.start()
             // 手柄十字键/左摇杆/A 键与遥控器共用同一套光标逻辑。
-            gamepad.onMove = { direction in move(direction) }
+            gamepad.onMove = { direction in move(direction, fromGamepad: true) }
             gamepad.onActivate = { activate() }
             gamepad.start()
         }
@@ -221,13 +228,26 @@ struct ContentView: View {
                         .modifier(SidebarButtonStyle(selected: theme == item, focused: cursor == .theme(item.rawValue)))
                 }
             }
-            HStack(spacing: 10) {
-                ForEach(Self.stepOptions, id: \.self) { option in
-                    Text(option == 0 ? "无限" : "\(option)步")
-                        .font(.system(size: 24, weight: stepsChoice == option ? .bold : .regular))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .modifier(SidebarButtonStyle(selected: stepsChoice == option, focused: cursor == .steps(option)))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("总步数")
+                        .font(.system(size: 24, weight: .semibold))
+                    Spacer()
+                    Text("点选立即重开")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color(red: 0.15, green: 0.35, blue: 0.60).opacity(0.75))
+                }
+                HStack(spacing: 8) {
+                    ForEach(Self.stepOptions, id: \.self) { option in
+                        Text(option == 0 ? "无限" : "\(option)步")
+                            .font(.system(size: 22, weight: stepsChoice == option ? .bold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity)
+                            .modifier(SidebarButtonStyle(selected: stepsChoice == option,
+                                                         focused: cursor == .steps(option),
+                                                         horizontalPadding: 4))
+                    }
                 }
             }
             HStack(spacing: 16) {
@@ -254,9 +274,25 @@ struct ContentView: View {
 
     // MARK: - 焦点导航（手动，方向键不走焦点引擎猜测）
 
-    /// 方向键唯一入口：全屏只有一个可聚焦容器，系统焦点引擎无处可跳，
-    /// 每次按键只在这里处理一次。
-    private func move(_ direction: MoveCommandDirection) {
+    /// 方向键唯一入口。手柄一次方向可能双路到达（系统 onMoveCommand +
+    /// GameController 回调），跨来源同方向 180ms 内只处理一次；手柄活动后
+    /// 800ms 内忽略系统路的重复/连发，遥控器单独使用时不受影响。
+    private func move(_ direction: MoveCommandDirection, fromGamepad: Bool) {
+        let now = Date()
+        if fromGamepad {
+            if !lastMoveWasGamepad,
+               lastMoveDirection == direction,
+               now.timeIntervalSince(lastMoveAt) < 0.18 {
+                lastGamepadMoveAt = now
+                return
+            }
+            lastGamepadMoveAt = now
+        } else if now.timeIntervalSince(lastGamepadMoveAt) < 0.8 {
+            return
+        }
+        lastMoveAt = now
+        lastMoveDirection = direction
+        lastMoveWasGamepad = fromGamepad
         switch cursor {
         case .board(let position): boardMove(from: position, direction: direction)
         default: sidebarMove(from: cursor, direction: direction)
@@ -280,6 +316,9 @@ struct ContentView: View {
             themeRaw = raw
         case .steps(let option):
             stepsChoice = option
+            if game.applySteps(option) {
+                cursor = .board(Position(row: 3, col: 3))
+            }
         case .sound:
             isMuted.toggle()
             SoundEngine.shared.isMuted = isMuted
@@ -410,11 +449,12 @@ struct NoPressEffectButtonStyle: ButtonStyle {
 struct SidebarButtonStyle: ViewModifier {
     var selected: Bool = true
     var focused: Bool = false
+    var horizontalPadding: CGFloat = 20
 
     func body(content: Content) -> some View {
         content
             .foregroundStyle(.white)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)

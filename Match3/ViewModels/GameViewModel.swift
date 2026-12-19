@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 10:40 步数档位点选立即按新步数重开并提示；开局读取已记住档位
 // 改动记录：2026-12-19 最高分记录（按步数档位分别记，UserDefaults 持久，破纪录结算提示）
 // 改动记录：2026-12-19 总步数可调（20/30/40/50/无限，0=无限，下局生效）
 // 改动记录：2026-12-18 死局检查统一入口（消除结算后+无效交换换回后都查 hasPossibleMove，无路保留原棋子洗牌重排并提示，不扣步数）
@@ -56,8 +57,27 @@ final class GameViewModel: ObservableObject {
     }
 
     init() {
+        if UserDefaults.standard.object(forKey: "match3Steps") != nil {
+            totalMoves = UserDefaults.standard.integer(forKey: "match3Steps")
+            movesLeft = totalMoves
+        }
         board = Self.makeBoard()
         loadBest()
+    }
+
+    /// 点选步数档位立即生效：按新步数重开一局并明确提示。
+    /// 消除动画中不打断当前结算，只记选择并提示稍后重开生效。
+    @discardableResult
+    func applySteps(_ option: Int) -> Bool {
+        guard !isResolving else {
+            message = option == 0
+                ? "已选无限步，消除结束后点「重新开始」生效"
+                : "已选 \(option) 步，消除结束后点「重新开始」生效"
+            return false
+        }
+        restart(totalMoves: option)
+        message = option == 0 ? "已切换为无限步，新局开始" : "已切换为 \(option) 步，新局开始"
+        return true
     }
 
     func restart(totalMoves: Int? = nil) {

@@ -1,6 +1,8 @@
 // 改动记录：2026-12-18 新增游戏手柄支持（十字键+左摇杆移动光标、A 键确认；
 //   单一焦点容器后手柄事件不走 onMoveCommand，须单独监听 GameController）
 //   摇杆阈值 0.55 取主导轴；按住连发：首次立即、停顿 0.35s 后每 0.13s 一格。
+// 改动记录：2026-12-19 10:40 修手柄方向乱走：十字键斜按不乱选、摇杆死区 0.72+
+//   主导轴比例+回中迟滞、方向切换 70ms 稳定确认、连发放慢至 0.45s 后每 0.18s
 import Foundation
 import GameController
 import SwiftUI
@@ -18,6 +20,8 @@ final class GamepadController: ObservableObject {
 
     /// 当前按住的方向与连发状态。
     private var heldDirection: MoveCommandDirection?
+    private var pendingDirection: MoveCommandDirection?
+    private var pendingTimer: Timer?
     private var repeatTimer: Timer?
     private var lastFire = Date.distantPast
     private var fireCount = 0
@@ -58,43 +62,100 @@ final class GamepadController: ObservableObject {
         }
     }
 
-    /// 由十字键（优先）或左摇杆（阈值+主导轴）算出当前想走的方向。
+    /// 由十字键（优先）或左摇杆算出当前想走的方向。
+    /// 十字键斜按（两轴等值）时保持原方向、无原方向则不走，避免按优先级乱选；
+    /// 摇杆死区加大并要求主导轴明显占优，斜推中间区保持原方向防来回翻。
     private func desiredDirection(from pad: GCExtendedGamepad) -> MoveCommandDirection? {
         let dpad = pad.dpad
-        if dpad.left.isPressed { return .left }
-        if dpad.right.isPressed { return .right }
-        if dpad.up.isPressed { return .up }
-        if dpad.down.isPressed { return .down }
+        let dx = dpad.xAxis.value
+        let dy = dpad.yAxis.value
+        if max(abs(dx), abs(dy)) >= 0.5 {
+            if abs(dx) > abs(dy) { return dx > 0 ? .right : .left }
+            if abs(dy) > abs(dx) { return dy > 0 ? .up : .down }
+            // 斜按两轴等值：原方向仍是其中一个分量就保持，否则不移动。
+            switch heldDirection {
+            case .left where dx < 0, .right where dx > 0,
+                 .up where dy > 0, .down where dy < 0:
+                return heldDirection
+            default:
+                return nil
+            }
+        }
 
         let stick = pad.leftThumbstick
         let x = stick.xAxis.value
         let y = stick.yAxis.value
-        let threshold: Float = 0.55
+        // 起推阈值 0.72 防漂移；已在走时 0.48 回中迟滞，避免临界抖动反复启停。
+        let threshold: Float = heldDirection == nil ? 0.72 : 0.48
         guard max(abs(x), abs(y)) >= threshold else { return nil }
-        if abs(x) >= abs(y) {
+        if abs(x) >= abs(y) * 1.35 {
             return x > 0 ? .right : .left
         }
-        // 摇杆 y 轴向上为正。
-        return y > 0 ? .up : .down
+        if abs(y) >= abs(x) * 1.35 {
+            // 摇杆 y 轴向上为正。
+            return y > 0 ? .up : .down
+        }
+        // 斜推中间区：保持原方向（分量相符时），不来回翻。
+        switch heldDirection {
+        case .left where x < 0, .right where x > 0,
+             .up where y > 0, .down where y < 0:
+            return heldDirection
+        default:
+            return nil
+        }
     }
 
     private func updateHold(from pad: GCExtendedGamepad) {
         let direction = desiredDirection(from: pad)
-        guard direction != heldDirection else { return }
+        if direction == heldDirection {
+            cancelPending()
+            return
+        }
+        guard let direction else {
+            stopHold()
+            return
+        }
+        guard heldDirection != nil else {
+            startHold(direction)
+            return
+        }
+        // 已按住一个方向时切换到新方向须稳定 70ms，滤掉斜按/摇杆扫过的瞬时方向。
+        guard pendingDirection != direction else { return }
+        cancelPending()
+        pendingDirection = direction
+        let timer = Timer(timeInterval: 0.07, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.pendingTimer = nil
+            let pending = self.pendingDirection
+            self.pendingDirection = nil
+            if pending == direction, self.desiredDirection(from: pad) == direction {
+                self.startHold(direction)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pendingTimer = timer
+    }
+
+    private func startHold(_ direction: MoveCommandDirection) {
         stopHold()
-        guard let direction else { return }
         heldDirection = direction
         fire(direction)
-        // 连发：按住停顿 0.35s 后开始，每 0.13s 一格（防抖+可控）。
+        // 连发：按住停顿 0.45s 后开始，每 0.18s 一格（防抖+可控）。
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self, let held = self.heldDirection else { return }
-            let interval: TimeInterval = self.fireCount <= 1 ? 0.35 : 0.13
+            let interval: TimeInterval = self.fireCount <= 1 ? 0.45 : 0.18
             if Date().timeIntervalSince(self.lastFire) >= interval {
                 self.fire(held)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         repeatTimer = timer
+    }
+
+    private func cancelPending() {
+        pendingDirection = nil
+        pendingTimer?.invalidate()
+        pendingTimer = nil
     }
 
     private func fire(_ direction: MoveCommandDirection) {
@@ -104,6 +165,7 @@ final class GamepadController: ObservableObject {
     }
 
     private func stopHold() {
+        cancelPending()
         heldDirection = nil
         fireCount = 0
         repeatTimer?.invalidate()
