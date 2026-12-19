@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 总步数可调（20/30/40/50/无限，0=无限，下局生效）
 // 改动记录：2026-12-18 死局检查统一入口（消除结算后+无效交换换回后都查 hasPossibleMove，无路保留原棋子洗牌重排并提示，不扣步数）
 // 改动记录：2026-12-18 新建游戏逻辑（8x8 交换/三消/下落补充/连锁/计分/30 步）
 // 改动记录：2026-12-18 接入合成声效（选中/交换/消除/无效/结束）
@@ -17,6 +18,9 @@ struct ComboBanner: Identifiable, Equatable {
 final class GameViewModel: ObservableObject {
     static let size = 8
     static let maxMoves = 30
+    /// 本局总步数，0=无限。
+    @Published private(set) var totalMoves = GameViewModel.maxMoves
+    var isInfinite: Bool { totalMoves == 0 }
 
     /// 棋盘 [行][列]；消除动画期间被消格为 nil，随后下落补充。
     @Published private(set) var board: [[Tile?]] = []
@@ -33,14 +37,15 @@ final class GameViewModel: ObservableObject {
     @Published private(set) var swapping: Set<Position> = []
     @Published private(set) var comboBanner: ComboBanner?
 
-    var isGameOver: Bool { movesLeft <= 0 && !isResolving }
+    var isGameOver: Bool { !isInfinite && movesLeft <= 0 && !isResolving }
 
     init() {
         board = Self.makeBoard()
     }
 
-    func restart() {
+    func restart(totalMoves: Int? = nil) {
         guard !isResolving else { return }
+        if let totalMoves { self.totalMoves = totalMoves }
         clearing = []
         swapping = []
         comboBanner = nil
@@ -48,9 +53,9 @@ final class GameViewModel: ObservableObject {
             board = Self.makeBoard()
         }
         score = 0
-        movesLeft = Self.maxMoves
+        movesLeft = totalMoves
         selected = nil
-        message = "新局开始：30 步内尽量多得分"
+        message = isInfinite ? "新局开始：无限步，尽量多得分" : "新局开始：\(totalMoves) 步内尽量多得分"
     }
 
     /// Select 按下：第一次选中，第二次若相邻则交换，若不相邻则改选。
@@ -96,11 +101,11 @@ final class GameViewModel: ObservableObject {
         }
         swapping = []
 
-        movesLeft -= 1
+        if !isInfinite { movesLeft -= 1 }
         await resolveCascades()
         isResolving = false
 
-        if movesLeft <= 0 {
+        if !isInfinite && movesLeft <= 0 {
             SoundEngine.shared.gameOver()
             message = "步数用完，最终得分 \(score)。选「再来一局」重开"
         } else if !checkDeadBoard() {
@@ -112,7 +117,7 @@ final class GameViewModel: ObservableObject {
     /// 保证无现成匹配且有路可走）并提示，不扣步数。返回是否重洗了。
     @discardableResult
     private func checkDeadBoard() -> Bool {
-        guard movesLeft > 0, !Self.hasPossibleMove(in: board) else { return false }
+        guard isInfinite || movesLeft > 0, !Self.hasPossibleMove(in: board) else { return false }
         SoundEngine.shared.pop(combo: 1)
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
             board = Self.reshuffled(board)

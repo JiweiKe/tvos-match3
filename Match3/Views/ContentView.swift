@@ -8,6 +8,7 @@
 // 改动记录：2026-12-18 焦点修复：统一 FocusTarget+onMoveCommand 手动导航（最右列右键进侧栏、侧栏左键回棋盘）；侧栏按钮深蓝底白字+焦点描边放大；游戏结束自动落焦再来一局
 // 改动记录：2026-12-18 接入手柄（GamepadController 十字键/左摇杆/A 键映射到同一 move/activate；遥控器仍走 onMoveCommand）
 // 改动记录：2026-12-18 修点击抖动（全屏按钮去系统按压缩放效果）
+// 改动记录：2026-12-19 侧栏步数档位选择（20/30/40/50/无限，记住选择下局生效）
 // 改动记录：2026-12-19 修手柄 A 键选中后立即取消（A 键同时触发系统 Button 动作与
 //   GamepadController pressedChangedHandler 双路 activate，activate 入口加 300ms 防抖）
 import SwiftUI
@@ -18,6 +19,7 @@ enum FocusTarget: Hashable {
     case board(Position)
     case restart
     case theme(String)   // TileTheme.rawValue
+    case steps(Int)      // 总步数档位，0=无限
     case sound
     case music
 }
@@ -29,6 +31,8 @@ struct ContentView: View {
     /// 离开棋盘前最后停留的格子，从侧栏按左键回到这里。
     @State private var lastBoardPosition = Position(row: 3, col: 3)
     @AppStorage("match3Theme") private var themeRaw = TileTheme.animals.rawValue
+    @AppStorage("match3Steps") private var stepsChoice = 30
+    static let stepOptions = [20, 30, 40, 50, 0]
     @State private var isMuted = SoundEngine.shared.isMuted
     @State private var isMusicOn = MusicEngine.shared.isEnabled
     @Environment(\.scenePhase) private var scenePhase
@@ -191,7 +195,7 @@ struct ContentView: View {
                 .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
 
             statCard(title: "得分", value: "\(game.score)")
-            statCard(title: "剩余步数", value: "\(game.movesLeft) / \(GameViewModel.maxMoves)")
+            statCard(title: "剩余步数", value: game.isInfinite ? "∞" : "\(game.movesLeft) / \(game.totalMoves)")
 
             Text(game.message)
                 .font(.system(size: 27, weight: .medium))
@@ -215,6 +219,15 @@ struct ContentView: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                         .modifier(SidebarButtonStyle(selected: theme == item, focused: cursor == .theme(item.rawValue)))
+                }
+            }
+            HStack(spacing: 10) {
+                ForEach(Self.stepOptions, id: \.self) { option in
+                    Text(option == 0 ? "无限" : "\(option)步")
+                        .font(.system(size: 24, weight: stepsChoice == option ? .bold : .regular))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .modifier(SidebarButtonStyle(selected: stepsChoice == option, focused: cursor == .steps(option)))
                 }
             }
             HStack(spacing: 16) {
@@ -261,10 +274,12 @@ struct ContentView: View {
         case .board(let position):
             game.select(at: position)
         case .restart:
-            game.restart()
+            game.restart(totalMoves: stepsChoice)
             cursor = .board(Position(row: 3, col: 3))
         case .theme(let raw):
             themeRaw = raw
+        case .steps(let option):
+            stepsChoice = option
         case .sound:
             isMuted.toggle()
             SoundEngine.shared.isMuted = isMuted
@@ -329,7 +344,7 @@ struct ContentView: View {
                 if index < 2, index + 2 < themes.count {
                     cursor = .theme(themes[index + 2].rawValue)
                 } else {
-                    cursor = index % 2 == 0 ? .sound : .music
+                    cursor = .steps(stepsChoice)
                 }
             @unknown default: break
             }
@@ -337,14 +352,25 @@ struct ContentView: View {
             switch direction {
             case .left: cursor = .board(lastBoardPosition)
             case .right: cursor = .music
-            case .up: cursor = .theme(themes[3].rawValue)
+            case .up: cursor = .steps(stepsChoice)
             default: break
             }
         case .music:
             switch direction {
             case .left: cursor = .sound
-            case .up: cursor = .theme(themes[3].rawValue)
+            case .up: cursor = .steps(stepsChoice)
             default: break
+            }
+        case .steps(let option):
+            let index = Self.stepOptions.firstIndex(of: option) ?? 1
+            switch direction {
+            case .left:
+                cursor = index > 0 ? .steps(Self.stepOptions[index - 1]) : .board(lastBoardPosition)
+            case .right:
+                if index + 1 < Self.stepOptions.count { cursor = .steps(Self.stepOptions[index + 1]) }
+            case .up: cursor = .theme(themeRaw)
+            case .down: cursor = .sound
+            @unknown default: break
             }
         case .board:
             break
