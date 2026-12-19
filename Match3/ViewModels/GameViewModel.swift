@@ -71,9 +71,9 @@ final class GameViewModel: ObservableObject {
         }
         score = 0
         loadBest()
-        movesLeft = totalMoves
+        movesLeft = self.totalMoves
         selected = nil
-        message = isInfinite ? "新局开始：无限步，尽量多得分" : "新局开始：\(totalMoves) 步内尽量多得分"
+        message = isInfinite ? "新局开始：无限步，尽量多得分" : "新局开始：\(self.totalMoves) 步内尽量多得分"
     }
 
     /// Select 按下：第一次选中，第二次若相邻则交换，若不相邻则改选。
