@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:45 侧栏底部说明缩短为一行完整显示，防截断「...」
 // 改动记录：2026-12-19 11:31 得分卡改两行完整显示得分/最高，防大分数截断
 // 改动记录：2026-12-19 11:28 侧栏「提示」按钮（与重开同行，遥控/手柄可达，点后光标落到提示棋子）
 // 改动记录：2026-12-18 新建主界面（8x8 棋盘焦点引擎 + 计分/步数侧栏）
@@ -274,10 +275,12 @@ struct ContentView: View {
             }
             .font(.system(size: 27))
 
-            Text("方向键/手柄移动，Select/A 选中/交换，连三消除。")
-                .font(.system(size: 24))
+            Text("方向键/手柄移动，Select/A 选中交换")
+                .font(.system(size: 23))
                 .foregroundStyle(Color(red: 0.15, green: 0.35, blue: 0.60).opacity(0.75))
-                .lineLimit(2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(32)
         .frame(width: 520, alignment: .leading)

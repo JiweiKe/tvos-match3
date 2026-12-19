@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:45 修提示抖动不停（repeatForever 改有限 repeatCount 约3.4秒自停，熄灭时动画归零）
 // 改动记录：2026-12-19 11:28 提示高亮（青绿发光描边+抖动呼吸）
 // 改动记录：2026-12-18 修选中抖动（描边定宽只变色、去选中动画，尺寸/布局不变）
 // 改动记录：2026-12-18 光标跟手优化（动画 0.22s 弹簧→0.08s、非光标格去阴影、Equatable 跳过无关格重绘，连续按方向不拖）
@@ -73,9 +74,14 @@ struct TileView: View, Equatable {
         .shadow(color: .black.opacity(isCursor ? 0.5 : 0),
                 radius: isCursor ? 10 : 0, y: 4)
         .animation(.easeOut(duration: 0.08), value: isCursor)
+        // 提示熄灭时缩放/旋转/偏移以普通动画归零，覆盖抖动动画防残留。
+        .animation(.easeOut(duration: 0.15), value: isHinted)
         .onChange(of: isHinted) { _, hinted in
             if hinted {
-                withAnimation(.easeInOut(duration: 0.28).repeatForever(autoreverses: true)) {
+                // 有限次抖动：0.28s x2 x6 约 3.4 秒自停，不用 repeatForever
+                // （无限动画在状态清除后可能残留，导致棋子一直摇）。
+                hintPulse = false
+                withAnimation(.easeInOut(duration: 0.28).repeatCount(6, autoreverses: true)) {
                     hintPulse = true
                 }
             } else {
