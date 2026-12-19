@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:31 得分卡改两行完整显示得分/最高，防大分数截断
 // 改动记录：2026-12-19 11:28 侧栏「提示」按钮（与重开同行，遥控/手柄可达，点后光标落到提示棋子）
 // 改动记录：2026-12-18 新建主界面（8x8 棋盘焦点引擎 + 计分/步数侧栏）
 // 改动记录：2026-12-18 卡通动物风：蓝天渐变+云朵背景、深蓝棋盘底、侧栏白色圆角卡片
@@ -206,7 +207,7 @@ struct ContentView: View {
                 .font(.system(size: 52, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
 
-            statCard(title: game.isNewRecord ? "得分 🎉" : "得分", value: "\(game.score) / 最高 \(game.bestScore)")
+            scoreCard
             statCard(title: "剩余步数", value: game.isInfinite ? "∞" : "\(game.movesLeft) / \(game.totalMoves)")
 
             Text(game.message)
@@ -441,6 +442,41 @@ struct ContentView: View {
         case .board:
             break
         }
+    }
+
+    /// 得分卡两行：得分一行、最高一行，大分数也不截断。
+    private var scoreCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(game.isNewRecord ? "得分 🎉" : "得分")
+                    .lineLimit(1)
+                    .foregroundStyle(Color(red: 0.20, green: 0.40, blue: 0.65))
+                Spacer()
+                Text("\(game.score)")
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                    .animation(.easeInOut(duration: 0.25), value: game.score)
+            }
+            HStack {
+                Text("最高")
+                    .lineLimit(1)
+                    .foregroundStyle(Color(red: 0.20, green: 0.40, blue: 0.65))
+                Spacer()
+                Text("\(game.bestScore)")
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55).opacity(0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+        }
+        .font(.system(size: 32, weight: .semibold))
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+        .background(Color(red: 0.85, green: 0.94, blue: 1.00),
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func statCard(title: String, value: String) -> some View {
