@@ -14,6 +14,7 @@
 // 改动记录：2026-12-19 10:40 步数按钮完整显示（紧凑内边距防截断）+点选立即按新步数重开；
 //   手柄方向与系统 onMoveCommand 双路去重，防光标乱走
 import SwiftUI
+import UIKit
 
 /// 全屏统一焦点目标：棋盘格子与侧栏按钮共用一个 FocusState，
 /// 方向键导航全部手动处理，避免焦点引擎把光标困在棋盘里出不去。
@@ -67,6 +68,7 @@ struct ContentView: View {
         .focusEffectDisabled()
         .onMoveCommand { direction in move(direction, fromGamepad: false) }
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true // 游戏全程防屏保
             // 初始焦点落在棋盘中心附近，遥控器方向键即可移动光标。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 focusSoundReady = true
