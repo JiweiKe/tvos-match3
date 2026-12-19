@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:28 侧栏「提示」按钮（与重开同行，遥控/手柄可达，点后光标落到提示棋子）
 // 改动记录：2026-12-18 新建主界面（8x8 棋盘焦点引擎 + 计分/步数侧栏）
 // 改动记录：2026-12-18 卡通动物风：蓝天渐变+云朵背景、深蓝棋盘底、侧栏白色圆角卡片
 // 改动记录：2026-12-18 主题切换+静音开关；云朵裁剪防白色椭圆溢出到侧栏右侧
@@ -21,6 +22,7 @@ import UIKit
 enum FocusTarget: Hashable {
     case board(Position)
     case restart
+    case hint
     case theme(String)   // TileTheme.rawValue
     case steps(Int)      // 总步数档位，0=无限
     case sound
@@ -189,7 +191,8 @@ struct ContentView: View {
                      clearingCombo: game.clearingCombo,
                      isSwapping: game.swapping.contains(position),
                      namespace: tileNamespace,
-                     isCursor: cursor == .board(position))
+                     isCursor: cursor == .board(position),
+                     isHinted: game.hintPositions.contains(position))
         .equatable()
         .accessibilityLabel(tile.map { "\(theme.face(for: $0.kind).name)，第\(row + 1)行第\(col + 1)列" }
                             ?? "空格")
@@ -213,12 +216,22 @@ struct ContentView: View {
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
 
+            HStack(spacing: 14) {
                 Text(game.isGameOver ? "再来一局" : "重新开始")
                     .font(.system(size: 34, weight: .bold))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-            .modifier(SidebarButtonStyle(selected: true, focused: cursor == .restart))
+                    .modifier(SidebarButtonStyle(selected: true, focused: cursor == .restart))
+                Text("💡 提示")
+                    .font(.system(size: 34, weight: .bold))
+                    .lineLimit(1)
+                    .frame(width: 150)
+                    .padding(.vertical, 8)
+                    .modifier(SidebarButtonStyle(selected: !game.hintPositions.isEmpty,
+                                                 focused: cursor == .hint,
+                                                 horizontalPadding: 8))
+            }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
                                 GridItem(.flexible(), spacing: 14)], spacing: 14) {
@@ -314,6 +327,11 @@ struct ContentView: View {
         case .restart:
             game.restart(totalMoves: stepsChoice)
             cursor = .board(Position(row: 3, col: 3))
+        case .hint:
+            // 高亮一组可交换棋子，光标落到第一颗可直接选中交换。
+            if let position = game.showHint() {
+                cursor = .board(position)
+            }
         case .theme(let raw):
             themeRaw = raw
         case .steps(let option):
@@ -365,6 +383,13 @@ struct ContentView: View {
         case .restart:
             switch direction {
             case .left: cursor = .board(lastBoardPosition)
+            case .right: cursor = .hint
+            case .down: cursor = .theme(themeRaw)
+            default: break
+            }
+        case .hint:
+            switch direction {
+            case .left: cursor = .restart
             case .down: cursor = .theme(themeRaw)
             default: break
             }

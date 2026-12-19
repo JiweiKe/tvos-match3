@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:28 提示高亮（青绿发光描边+抖动呼吸）
 // 改动记录：2026-12-18 修选中抖动（描边定宽只变色、去选中动画，尺寸/布局不变）
 // 改动记录：2026-12-18 光标跟手优化（动画 0.22s 弹簧→0.08s、非光标格去阴影、Equatable 跳过无关格重绘，连续按方向不拖）
 // 改动记录：2026-12-18 光标改手动状态传入（弃系统焦点引擎，防双重移动乱跳）
@@ -19,6 +20,7 @@ struct TileView: View, Equatable {
             && lhs.clearingCombo == rhs.clearingCombo
             && lhs.isSwapping == rhs.isSwapping
             && lhs.isCursor == rhs.isCursor
+            && lhs.isHinted == rhs.isHinted
     }
     let tile: Tile?
     let isSelected: Bool
@@ -33,6 +35,9 @@ struct TileView: View, Equatable {
     var namespace: Namespace.ID?
 
     var isCursor = false
+    /// 提示高亮：青绿发光描边 + 抖动，几秒后由 ViewModel 熄灭。
+    var isHinted = false
+    @State private var hintPulse = false
 
     var body: some View {
         ZStack {
@@ -52,11 +57,34 @@ struct TileView: View, Equatable {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: borderWidth)
         }
-        .scaleEffect(isCursor && !isClearing ? 1.09 : 1.0)
+        .overlay {
+            if isHinted {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color(red: 0.10, green: 1.00, blue: 0.75),
+                                  lineWidth: 7)
+                    .shadow(color: Color(red: 0.10, green: 1.00, blue: 0.75).opacity(0.9),
+                            radius: hintPulse ? 18 : 6)
+            }
+        }
+        .scaleEffect(isClearing ? 1.0 : (isHinted ? (hintPulse ? 1.13 : 1.05)
+                                         : (isCursor ? 1.09 : 1.0)))
+        .rotationEffect(.degrees(isHinted ? (hintPulse ? 4 : -4) : 0))
+        .offset(x: isHinted ? (hintPulse ? 3 : -3) : 0)
         .shadow(color: .black.opacity(isCursor ? 0.5 : 0),
                 radius: isCursor ? 10 : 0, y: 4)
         .animation(.easeOut(duration: 0.08), value: isCursor)
-        .zIndex(isClearing || isSwapping ? 2 : 1)
+        .onChange(of: isHinted) { _, hinted in
+            if hinted {
+                withAnimation(.easeInOut(duration: 0.28).repeatForever(autoreverses: true)) {
+                    hintPulse = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    hintPulse = false
+                }
+            }
+        }
+        .zIndex(isClearing || isSwapping || isHinted ? 2 : 1)
     }
 
     /// 棋子本体：高光底 + emoji。消除时放大淡出，交换时微放大。

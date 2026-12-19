@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 11:28 提示功能（找最佳可交换步、高亮两颗约3.5秒、无路提示重洗）
 // 改动记录：2026-12-19 10:40 步数档位点选立即按新步数重开并提示；开局读取已记住档位
 // 改动记录：2026-12-19 最高分记录（按步数档位分别记，UserDefaults 持久，破纪录结算提示）
 // 改动记录：2026-12-19 总步数可调（20/30/40/50/无限，0=无限，下局生效）
@@ -38,6 +39,9 @@ final class GameViewModel: ObservableObject {
     /// 正在交换的两格（轻微放大，配合滑动）。
     @Published private(set) var swapping: Set<Position> = []
     @Published private(set) var comboBanner: ComboBanner?
+    /// 提示高亮的两颗可交换棋子，约 3.5 秒后自动熄灭。
+    @Published private(set) var hintPositions: Set<Position> = []
+    private var hintClearTask: Task<Void, Never>?
 
     var isGameOver: Bool { !isInfinite && movesLeft <= 0 && !isResolving }
     /// 当前档位历史最高分（按步数档位分别记，0=无限单独一档）。
@@ -86,6 +90,7 @@ final class GameViewModel: ObservableObject {
         clearing = []
         swapping = []
         comboBanner = nil
+        clearHint()
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
             board = Self.makeBoard()
         }
@@ -99,6 +104,7 @@ final class GameViewModel: ObservableObject {
     /// Select 按下：第一次选中，第二次若相邻则交换，若不相邻则改选。
     func select(at position: Position) {
         guard !isResolving, !isGameOver else { return }
+        clearHint()
         guard let first = selected else {
             SoundEngine.shared.select()
             selected = position
@@ -118,9 +124,47 @@ final class GameViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 提示
+
+    /// 找一步可交换消除的棋子并高亮两颗约 3.5 秒，返回第一颗位置
+    /// （光标可落过去直接选中）；无路可走时提示并自动重洗，返回 nil。
+    @discardableResult
+    func showHint() -> Position? {
+        guard !isResolving, !isGameOver else { return nil }
+        guard let hint = Self.findHint(in: board) else {
+            clearHint()
+            message = "没有可走的步，棋盘将自动重洗"
+            SoundEngine.shared.invalid()
+            Task {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                checkDeadBoard()
+            }
+            return nil
+        }
+        SoundEngine.shared.select()
+        selected = nil
+        hintPositions = [hint.a, hint.b]
+        let direction = hint.b.col > hint.a.col ? "向右" : "向下"
+        message = "提示：把发光的棋子\(direction)交换可消除 \(hint.matchedCount) 颗"
+        hintClearTask?.cancel()
+        hintClearTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled else { return }
+            hintPositions = []
+        }
+        return hint.a
+    }
+
+    private func clearHint() {
+        hintClearTask?.cancel()
+        hintClearTask = nil
+        hintPositions = []
+    }
+
     // MARK: - 交换与连锁消除
 
     private func attemptSwap(_ a: Position, _ b: Position) async {
+        clearHint()
         isResolving = true
         SoundEngine.shared.swap()
         swapping = [a, b]
@@ -336,6 +380,45 @@ final class GameViewModel: ObservableObject {
             }
         }
         return matched
+    }
+
+    /// 提示用的一步：交换 a、b 可消除 matchedCount 颗。
+    struct HintMove {
+        let a: Position
+        let b: Position
+        let matchedCount: Int
+    }
+
+    /// 找最佳提示步：逐对试换右/下邻居，取消除颗数最多的一步
+    /// （并列时随机选，避免每次提示同一处）；无路可走返回 nil。
+    static func findHint(in grid: [[Tile?]]) -> HintMove? {
+        var copy = grid
+        var best: [HintMove] = []
+        var bestCount = 0
+        let directions = [(0, 1), (1, 0)]
+        for row in 0..<size {
+            for col in 0..<size {
+                for (dr, dc) in directions {
+                    let r2 = row + dr
+                    let c2 = col + dc
+                    guard r2 < size, c2 < size else { continue }
+                    copy.swapAt(row, col, r2, c2)
+                    let count = findMatches(in: copy).count
+                    copy.swapAt(row, col, r2, c2)
+                    guard count > 0 else { continue }
+                    let move = HintMove(a: Position(row: row, col: col),
+                                        b: Position(row: r2, col: c2),
+                                        matchedCount: count)
+                    if count > bestCount {
+                        bestCount = count
+                        best = [move]
+                    } else if count == bestCount {
+                        best.append(move)
+                    }
+                }
+            }
+        }
+        return best.randomElement()
     }
 
     /// 是否存在一次交换能形成匹配（逐对试换右/下邻居）。
