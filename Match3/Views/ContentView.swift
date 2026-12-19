@@ -194,7 +194,7 @@ struct ContentView: View {
                 .font(.system(size: 52, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color(red: 0.05, green: 0.25, blue: 0.55))
 
-            statCard(title: "得分", value: "\(game.score)")
+            statCard(title: game.isNewRecord ? "得分 🎉" : "得分", value: "\(game.score) / 最高 \(game.bestScore)")
             statCard(title: "剩余步数", value: game.isInfinite ? "∞" : "\(game.movesLeft) / \(game.totalMoves)")
 
             Text(game.message)

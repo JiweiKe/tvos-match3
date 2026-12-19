@@ -1,3 +1,4 @@
+// 改动记录：2026-12-19 最高分记录（按步数档位分别记，UserDefaults 持久，破纪录结算提示）
 // 改动记录：2026-12-19 总步数可调（20/30/40/50/无限，0=无限，下局生效）
 // 改动记录：2026-12-18 死局检查统一入口（消除结算后+无效交换换回后都查 hasPossibleMove，无路保留原棋子洗牌重排并提示，不扣步数）
 // 改动记录：2026-12-18 新建游戏逻辑（8x8 交换/三消/下落补充/连锁/计分/30 步）
@@ -38,9 +39,25 @@ final class GameViewModel: ObservableObject {
     @Published private(set) var comboBanner: ComboBanner?
 
     var isGameOver: Bool { !isInfinite && movesLeft <= 0 && !isResolving }
+    /// 当前档位历史最高分（按步数档位分别记，0=无限单独一档）。
+    @Published private(set) var bestScore = 0
+    @Published private(set) var isNewRecord = false
+    static func bestKey(totalMoves: Int) -> String { "match3Best_\(totalMoves)" }
+    private func loadBest() {
+        bestScore = UserDefaults.standard.integer(forKey: Self.bestKey(totalMoves: totalMoves))
+        isNewRecord = false
+    }
+    /// 分数变化时实时更新最高分并持久化；超过旧纪录标记破纪录。
+    private func recordScore() {
+        guard score > bestScore else { return }
+        if bestScore > 0 { isNewRecord = true }
+        bestScore = score
+        UserDefaults.standard.set(score, forKey: Self.bestKey(totalMoves: totalMoves))
+    }
 
     init() {
         board = Self.makeBoard()
+        loadBest()
     }
 
     func restart(totalMoves: Int? = nil) {
@@ -53,6 +70,7 @@ final class GameViewModel: ObservableObject {
             board = Self.makeBoard()
         }
         score = 0
+        loadBest()
         movesLeft = totalMoves
         selected = nil
         message = isInfinite ? "新局开始：无限步，尽量多得分" : "新局开始：\(totalMoves) 步内尽量多得分"
@@ -103,11 +121,12 @@ final class GameViewModel: ObservableObject {
 
         if !isInfinite { movesLeft -= 1 }
         await resolveCascades()
+        recordScore()
         isResolving = false
 
         if !isInfinite && movesLeft <= 0 {
             SoundEngine.shared.gameOver()
-            message = "步数用完，最终得分 \(score)。选「再来一局」重开"
+            message = isNewRecord ? "🎉 破纪录！最终得分 \(score)。选「再来一局」重开" : "步数用完，最终得分 \(score)。选「再来一局」重开"
         } else if !checkDeadBoard() {
             message = "方向键移动，Select 选中，再选相邻棋子交换"
         }
