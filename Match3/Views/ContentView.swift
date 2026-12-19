@@ -8,6 +8,8 @@
 // 改动记录：2026-12-18 焦点修复：统一 FocusTarget+onMoveCommand 手动导航（最右列右键进侧栏、侧栏左键回棋盘）；侧栏按钮深蓝底白字+焦点描边放大；游戏结束自动落焦再来一局
 // 改动记录：2026-12-18 接入手柄（GamepadController 十字键/左摇杆/A 键映射到同一 move/activate；遥控器仍走 onMoveCommand）
 // 改动记录：2026-12-18 修点击抖动（全屏按钮去系统按压缩放效果）
+// 改动记录：2026-12-19 修手柄 A 键选中后立即取消（A 键同时触发系统 Button 动作与
+//   GamepadController pressedChangedHandler 双路 activate，activate 入口加 300ms 防抖）
 import SwiftUI
 
 /// 全屏统一焦点目标：棋盘格子与侧栏按钮共用一个 FocusState，
@@ -34,6 +36,8 @@ struct ContentView: View {
     @Namespace private var tileNamespace
     /// 开局自动落焦不发声，落焦稳定后再启用焦点声。
     @State private var focusSoundReady = false
+    /// activate 防抖时间戳：手柄 A 键会双路触发（系统 Button + 手柄回调）。
+    @State private var lastActivate = Date.distantPast
 
     private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
 
@@ -247,7 +251,12 @@ struct ContentView: View {
     }
 
     /// Select 唯一入口，按光标位置分发。
+    /// 300ms 防抖：手柄 A 键同时触发全屏 Button 动作与手柄 pressedChangedHandler，
+    /// 不防抖会选中后立即被第二次触发取消；遥控器 Select 连按间隔远大于 300ms 不受影响。
     private func activate() {
+        let now = Date()
+        guard now.timeIntervalSince(lastActivate) >= 0.3 else { return }
+        lastActivate = now
         switch cursor {
         case .board(let position):
             game.select(at: position)
