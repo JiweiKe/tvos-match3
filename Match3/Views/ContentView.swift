@@ -1,3 +1,7 @@
+// 改动记录：2026-12-22 21:17 触控划动加速（用户要求划得越快走得越远）：棋盘上遥控器/手机
+//   触控板 pan 手势按速度增益换算步数（慢划约 90pt 一格、快划增益最高约 3 倍），
+//   pan 期间及结束后 0.35 秒抑制 onMoveCommand 防双重移动；侧栏仍走方向键，
+//   pan 不进侧栏（右边缘钳制）。手柄路径不变。
 // 改动记录：2026-12-19 11:45 侧栏底部说明缩短为一行完整显示，防截断「...」
 // 改动记录：2026-12-19 11:31 得分卡改两行完整显示得分/最高，防大分数截断
 // 改动记录：2026-12-19 11:28 侧栏「提示」按钮（与重开同行，遥控/手柄可达，点后光标落到提示棋子）
@@ -54,6 +58,12 @@ struct ContentView: View {
     @State private var lastMoveDirection: MoveCommandDirection?
     @State private var lastMoveWasGamepad = false
     @State private var lastGamepadMoveAt = Date.distantPast
+    /// 触控划动加速状态：pan 累计位移（已乘速度增益）、上次 translation、
+    /// 本次 pan 是否始于棋盘、pan 后抑制 onMoveCommand 的截止时间。
+    @State private var panAccum = CGSize.zero
+    @State private var panLastTranslation = CGSize.zero
+    @State private var panOnBoard = false
+    @State private var panSuppressUntil = Date.distantPast
 
     private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
 
@@ -70,6 +80,12 @@ struct ContentView: View {
         }
         .buttonStyle(NoPressEffectButtonStyle())
         .focusEffectDisabled()
+        .overlay {
+            // 触控板 pan 捕获层（透明）：只收滑动手势，Select 按压仍走全屏按钮。
+            TouchPanView { state, translation, velocity in
+                handlePan(state: state, translation: translation, velocity: velocity)
+            }
+        }
         .onMoveCommand { direction in move(direction, fromGamepad: false) }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true // 游戏全程防屏保
@@ -298,6 +314,8 @@ struct ContentView: View {
     /// 800ms 内忽略系统路的重复/连发，遥控器单独使用时不受影响。
     private func move(_ direction: MoveCommandDirection, fromGamepad: Bool) {
         let now = Date()
+        // 触控 pan 已处理本次滑动时，系统同时发的 move command 丢弃，防走双倍。
+        if !fromGamepad, now < panSuppressUntil { return }
         if fromGamepad {
             if !lastMoveWasGamepad,
                lastMoveDirection == direction,
@@ -353,28 +371,86 @@ struct ContentView: View {
     }
 
     /// 棋盘内方向键移动；最右列再按右键进入侧栏「重新开始/再来一局」。
-    private func boardMove(from position: Position, direction: MoveCommandDirection) {
+    /// steps>1 为触控加速多格移动，边缘钳制、不进侧栏（防快划误入）。
+    private func boardMove(from position: Position, direction: MoveCommandDirection,
+                           steps: Int = 1) {
         let size = GameViewModel.size
         switch direction {
         case .left:
-            if position.col > 0 {
-                cursor = .board(Position(row: position.row, col: position.col - 1))
+            let col = max(0, position.col - steps)
+            if col != position.col {
+                cursor = .board(Position(row: position.row, col: col))
             }
         case .right:
             if position.col < size - 1 {
-                cursor = .board(Position(row: position.row, col: position.col + 1))
-            } else {
+                let col = min(size - 1, position.col + steps)
+                cursor = .board(Position(row: position.row, col: col))
+            } else if steps == 1 {
                 cursor = .restart
             }
         case .up:
-            if position.row > 0 {
-                cursor = .board(Position(row: position.row - 1, col: position.col))
+            let row = max(0, position.row - steps)
+            if row != position.row {
+                cursor = .board(Position(row: row, col: position.col))
             }
         case .down:
-            if position.row < size - 1 {
-                cursor = .board(Position(row: position.row + 1, col: position.col))
+            let row = min(size - 1, position.row + steps)
+            if row != position.row {
+                cursor = .board(Position(row: row, col: position.col))
             }
         @unknown default:
+            break
+        }
+    }
+
+    /// 触控划动加速：pan 位移按瞬时速度增益累计，满 90pt 走一格。
+    /// 慢划增益约 1（约 90pt/格，可精细定位）；速度 800pt/s 增益 2，
+    /// 1600pt/s 以上增益封顶 3——一次快划可跨大半个棋盘。
+    /// 只在棋盘上生效；侧栏滑动仍走 onMoveCommand，不抑制。
+    private func handlePan(state: UIGestureRecognizer.State,
+                           translation: CGSize, velocity: CGSize) {
+        switch state {
+        case .began:
+            panAccum = .zero
+            panLastTranslation = translation
+            if case .board = cursor {
+                panOnBoard = true
+                panSuppressUntil = Date().addingTimeInterval(10)
+            } else {
+                panOnBoard = false
+            }
+        case .changed:
+            guard panOnBoard, case .board(let position) = cursor else { return }
+            let delta = CGSize(width: translation.width - panLastTranslation.width,
+                               height: translation.height - panLastTranslation.height)
+            panLastTranslation = translation
+            let speed = hypot(velocity.width, velocity.height)
+            let gain = 1 + min(speed / 800, 2)
+            panAccum.width += delta.width * gain
+            panAccum.height += delta.height * gain
+            let cell: CGFloat = 90
+            var pos = position
+            if abs(panAccum.width) >= cell {
+                let steps = Int(abs(panAccum.width) / cell)
+                let direction: MoveCommandDirection = panAccum.width > 0 ? .right : .left
+                panAccum.width -= CGFloat(steps) * cell * (panAccum.width > 0 ? 1 : -1)
+                boardMove(from: pos, direction: direction, steps: steps)
+                if case .board(let newPos) = cursor { pos = newPos }
+            }
+            if abs(panAccum.height) >= cell {
+                let steps = Int(abs(panAccum.height) / cell)
+                let direction: MoveCommandDirection = panAccum.height > 0 ? .down : .up
+                panAccum.height -= CGFloat(steps) * cell * (panAccum.height > 0 ? 1 : -1)
+                boardMove(from: pos, direction: direction, steps: steps)
+            }
+        case .ended, .cancelled, .failed:
+            if panOnBoard {
+                // pan 结束后再抑制一小段，吃掉系统补发的 move command。
+                panSuppressUntil = Date().addingTimeInterval(0.35)
+            }
+            panOnBoard = false
+            panAccum = .zero
+        default:
             break
         }
     }
@@ -500,6 +576,44 @@ struct ContentView: View {
         .padding(.vertical, 14)
         .background(Color(red: 0.85, green: 0.94, blue: 1.00),
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// 触控板 pan 捕获：透明 UIView + UIPanGestureRecognizer，
+/// 把遥控器/手机触控板的滑动 translation/velocity 回传 SwiftUI。
+/// 不参与焦点，Select 按压仍由全屏按钮接收。
+struct TouchPanView: UIViewRepresentable {
+    var onPan: (UIGestureRecognizer.State, CGSize, CGSize) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPan: onPan) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handle(_:)))
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onPan = onPan
+    }
+
+    final class Coordinator: NSObject {
+        var onPan: (UIGestureRecognizer.State, CGSize, CGSize) -> Void
+        init(onPan: @escaping (UIGestureRecognizer.State, CGSize, CGSize) -> Void) {
+            self.onPan = onPan
+        }
+        @objc func handle(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            let t = recognizer.translation(in: view)
+            let v = recognizer.velocity(in: view)
+            onPan(recognizer.state,
+                  CGSize(width: t.x, height: t.y),
+                  CGSize(width: v.x, height: v.y))
+        }
     }
 }
 
