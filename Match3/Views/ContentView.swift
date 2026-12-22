@@ -1,6 +1,7 @@
-// 改动记录：2026-12-22 21:45 划动加速改连划加速（pan 覆盖层真机全部失灵已撤，
-//   build-26/27 作废）：同方向 0.45 秒内连划步数递增（第4-6划走2格、第7划起走3格（用户回报 build-26 左划加速过大，调温和）），
-//   停顿或换向重置为1格；只作用棋盘遥控器路，手柄/侧栏不变。
+// 改动记录：2026-12-22 21:46 一次划动加速（用户明确要判断单次划动的速度和行程）：
+//   pan 识别器挂到窗口上（不做覆盖层，build-26 覆盖层真机全部失灵/右划锁死已废），
+//   位移按速度增益累计、160pt 一格、增益封顶 2 倍（build-26 左划加速过大已调温和）；
+//   pan 真正移动过光标才抑制 onMoveCommand，未移动不抑制、方向键照常。
 // 改动记录：2026-12-19 11:45 侧栏底部说明缩短为一行完整显示，防截断「...」
 // 改动记录：2026-12-19 11:31 得分卡改两行完整显示得分/最高，防大分数截断
 // 改动记录：2026-12-19 11:28 侧栏「提示」按钮（与重开同行，遥控/手柄可达，点后光标落到提示棋子）
@@ -57,8 +58,12 @@ struct ContentView: View {
     @State private var lastMoveDirection: MoveCommandDirection?
     @State private var lastMoveWasGamepad = false
     @State private var lastGamepadMoveAt = Date.distantPast
-    /// 连划加速：同方向快速连划的次数，决定本次走几格。
-    @State private var moveStreak = 0
+    /// 一次划动加速状态。
+    @State private var panAccum = CGSize.zero
+    @State private var panLastTranslation = CGSize.zero
+    @State private var panOnBoard = false
+    @State private var panMoved = false
+    @State private var panSuppressUntil = Date.distantPast
 
     private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
 
@@ -75,6 +80,12 @@ struct ContentView: View {
         }
         .buttonStyle(NoPressEffectButtonStyle())
         .focusEffectDisabled()
+        .background {
+            // pan 识别器挂窗口，不拦截焦点/Select（覆盖层会吃掉全部输入，已废）。
+            TouchPanAttach { state, translation, velocity in
+                handlePan(state: state, translation: translation, velocity: velocity)
+            }
+        }
         .onMoveCommand { direction in move(direction, fromGamepad: false) }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true // 游戏全程防屏保
@@ -303,6 +314,7 @@ struct ContentView: View {
     /// 800ms 内忽略系统路的重复/连发，遥控器单独使用时不受影响。
     private func move(_ direction: MoveCommandDirection, fromGamepad: Bool) {
         let now = Date()
+        if !fromGamepad, now < panSuppressUntil { return }
         if fromGamepad {
             if !lastMoveWasGamepad,
                lastMoveDirection == direction,
@@ -314,23 +326,11 @@ struct ContentView: View {
         } else if now.timeIntervalSince(lastGamepadMoveAt) < 0.8 {
             return
         }
-        // 连划加速：与上一划同方向且间隔 <0.45 秒视为连划，步数递增。
-        let streak: Int
-        if !fromGamepad, lastMoveDirection == direction,
-           now.timeIntervalSince(lastMoveAt) < 0.45 {
-            moveStreak += 1
-            streak = moveStreak
-        } else {
-            moveStreak = 0
-            streak = 0
-        }
         lastMoveAt = now
         lastMoveDirection = direction
         lastMoveWasGamepad = fromGamepad
         switch cursor {
-        case .board(let position):
-            let steps = streak >= 6 ? 3 : (streak >= 3 ? 2 : 1)
-            boardMove(from: position, direction: direction, steps: steps)
+        case .board(let position): boardMove(from: position, direction: direction)
         default: sidebarMove(from: cursor, direction: direction)
         }
     }
@@ -397,6 +397,54 @@ struct ContentView: View {
                 cursor = .board(Position(row: row, col: position.col))
             }
         @unknown default:
+            break
+        }
+    }
+
+    /// 一次划动加速：单次 pan 的位移（行程）按瞬时速度增益累计，
+    /// 满 160pt 走一格；慢划增益约 1，快划（1200pt/s 以上）增益封顶 2。
+    /// 只在棋盘上生效；pan 没移动光标时不抑制方向键。
+    private func handlePan(state: UIGestureRecognizer.State,
+                           translation: CGSize, velocity: CGSize) {
+        switch state {
+        case .began:
+            panAccum = .zero
+            panMoved = false
+            panLastTranslation = translation
+            if case .board = cursor { panOnBoard = true } else { panOnBoard = false }
+        case .changed:
+            guard panOnBoard, case .board(let position) = cursor else { return }
+            let delta = CGSize(width: translation.width - panLastTranslation.width,
+                               height: translation.height - panLastTranslation.height)
+            panLastTranslation = translation
+            let speed = hypot(velocity.width, velocity.height)
+            let gain = 1 + min(speed / 1200, 1)
+            panAccum.width += delta.width * gain
+            panAccum.height += delta.height * gain
+            let cell: CGFloat = 160
+            var pos = position
+            if abs(panAccum.width) >= cell {
+                let steps = Int(abs(panAccum.width) / cell)
+                let direction: MoveCommandDirection = panAccum.width > 0 ? .right : .left
+                panAccum.width -= CGFloat(steps) * cell * (panAccum.width > 0 ? 1 : -1)
+                boardMove(from: pos, direction: direction, steps: steps)
+                panMoved = true
+                if case .board(let newPos) = cursor { pos = newPos }
+            }
+            if abs(panAccum.height) >= cell {
+                let steps = Int(abs(panAccum.height) / cell)
+                let direction: MoveCommandDirection = panAccum.height > 0 ? .down : .up
+                panAccum.height -= CGFloat(steps) * cell * (panAccum.height > 0 ? 1 : -1)
+                boardMove(from: pos, direction: direction, steps: steps)
+                panMoved = true
+            }
+        case .ended, .cancelled, .failed:
+            if panOnBoard, panMoved {
+                panSuppressUntil = Date().addingTimeInterval(0.35)
+            }
+            panOnBoard = false
+            panAccum = .zero
+        default:
             break
         }
     }
@@ -522,6 +570,56 @@ struct ContentView: View {
         .padding(.vertical, 14)
         .background(Color(red: 0.85, green: 0.94, blue: 1.00),
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// 把 pan 识别器挂到窗口上捕获触控板划动，不做覆盖层、不拦截焦点与 Select。
+struct TouchPanAttach: UIViewRepresentable {
+    var onPan: (UIGestureRecognizer.State, CGSize, CGSize) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPan: onPan) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            let pan = UIPanGestureRecognizer(
+                target: context.coordinator,
+                action: #selector(Coordinator.handle(_:)))
+            pan.cancelsTouchesInView = false
+            window.addGestureRecognizer(pan)
+            context.coordinator.recognizer = pan
+            context.coordinator.window = window
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onPan = onPan
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        if let pan = coordinator.recognizer {
+            coordinator.window?.removeGestureRecognizer(pan)
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var onPan: (UIGestureRecognizer.State, CGSize, CGSize) -> Void
+        var recognizer: UIPanGestureRecognizer?
+        weak var window: UIWindow?
+        init(onPan: @escaping (UIGestureRecognizer.State, CGSize, CGSize) -> Void) {
+            self.onPan = onPan
+        }
+        @objc func handle(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            let t = recognizer.translation(in: view)
+            let v = recognizer.velocity(in: view)
+            onPan(recognizer.state,
+                  CGSize(width: t.x, height: t.y),
+                  CGSize(width: v.x, height: v.y))
+        }
     }
 }
 
