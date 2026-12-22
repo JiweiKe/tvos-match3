@@ -1,5 +1,5 @@
 // 改动记录：2026-12-22 21:45 划动加速改连划加速（pan 覆盖层真机全部失灵已撤，
-//   build-26/27 作废）：同方向 0.45 秒内连划步数递增（第2-4划走2格、第5划起走3格），
+//   build-26/27 作废）：同方向 0.45 秒内连划步数递增（第4-6划走2格、第7划起走3格（用户回报 build-26 左划加速过大，调温和）），
 //   停顿或换向重置为1格；只作用棋盘遥控器路，手柄/侧栏不变。
 // 改动记录：2026-12-19 11:45 侧栏底部说明缩短为一行完整显示，防截断「...」
 // 改动记录：2026-12-19 11:31 得分卡改两行完整显示得分/最高，防大分数截断
@@ -329,7 +329,7 @@ struct ContentView: View {
         lastMoveWasGamepad = fromGamepad
         switch cursor {
         case .board(let position):
-            let steps = streak >= 4 ? 3 : (streak >= 1 ? 2 : 1)
+            let steps = streak >= 6 ? 3 : (streak >= 3 ? 2 : 1)
             boardMove(from: position, direction: direction, steps: steps)
         default: sidebarMove(from: cursor, direction: direction)
         }
