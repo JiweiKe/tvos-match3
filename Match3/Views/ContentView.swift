@@ -63,6 +63,7 @@ struct ContentView: View {
     @State private var panAccum = CGSize.zero
     @State private var panLastTranslation = CGSize.zero
     @State private var panOnBoard = false
+    @State private var panMoved = false
     @State private var panSuppressUntil = Date.distantPast
 
     private var theme: TileTheme { TileTheme(rawValue: themeRaw) ?? .animals }
@@ -403,15 +404,16 @@ struct ContentView: View {
         }
     }
 
-    /// 触控划动加速：pan 位移按瞬时速度增益累计，满 90pt 走一格。
-    /// 慢划增益约 1（约 90pt/格，可精细定位）；速度 800pt/s 增益 2，
-    /// 1600pt/s 以上增益封顶 3——一次快划可跨大半个棋盘。
+    /// 触控划动加速：pan 位移按瞬时速度增益累计，满 22pt 走一格（build-26 的 90pt 阈值真机划不动，2026-12-22 21:44 用户回报后下调）。
+    /// 慢划增益约 1（约 22pt/格）；速度 400pt/s 增益 2，
+    /// 800pt/s 以上增益封顶 3——一次快划可跨大半个棋盘。
     /// 只在棋盘上生效；侧栏滑动仍走 onMoveCommand，不抑制。
     private func handlePan(state: UIGestureRecognizer.State,
                            translation: CGSize, velocity: CGSize) {
         switch state {
         case .began:
             panAccum = .zero
+            panMoved = false
             panLastTranslation = translation
             if case .board = cursor {
                 panOnBoard = true
@@ -425,16 +427,17 @@ struct ContentView: View {
                                height: translation.height - panLastTranslation.height)
             panLastTranslation = translation
             let speed = hypot(velocity.width, velocity.height)
-            let gain = 1 + min(speed / 800, 2)
+            let gain = 1 + min(speed / 400, 2)
             panAccum.width += delta.width * gain
             panAccum.height += delta.height * gain
-            let cell: CGFloat = 90
+            let cell: CGFloat = 22
             var pos = position
             if abs(panAccum.width) >= cell {
                 let steps = Int(abs(panAccum.width) / cell)
                 let direction: MoveCommandDirection = panAccum.width > 0 ? .right : .left
                 panAccum.width -= CGFloat(steps) * cell * (panAccum.width > 0 ? 1 : -1)
                 boardMove(from: pos, direction: direction, steps: steps)
+                panMoved = true
                 if case .board(let newPos) = cursor { pos = newPos }
             }
             if abs(panAccum.height) >= cell {
@@ -442,8 +445,18 @@ struct ContentView: View {
                 let direction: MoveCommandDirection = panAccum.height > 0 ? .down : .up
                 panAccum.height -= CGFloat(steps) * cell * (panAccum.height > 0 ? 1 : -1)
                 boardMove(from: pos, direction: direction, steps: steps)
+                panMoved = true
             }
         case .ended, .cancelled, .failed:
+            // 兜底：整段滑动没凑满一格阈值时，按主方向补走一格，绝不划不动。
+            if panOnBoard, !panMoved, case .board(let position) = cursor,
+               max(abs(translation.width), abs(translation.height)) > 4 {
+                let direction: MoveCommandDirection =
+                    abs(translation.width) >= abs(translation.height)
+                    ? (translation.width > 0 ? .right : .left)
+                    : (translation.height > 0 ? .down : .up)
+                boardMove(from: position, direction: direction)
+            }
             if panOnBoard {
                 // pan 结束后再抑制一小段，吃掉系统补发的 move command。
                 panSuppressUntil = Date().addingTimeInterval(0.35)
