@@ -1,6 +1,6 @@
 // 改动记录：2026-12-22 21:46 一次划动加速（用户明确要判断单次划动的速度和行程）：
 //   pan 识别器挂到窗口上（不做覆盖层，build-26 覆盖层真机全部失灵/右划锁死已废），
-//   位移按速度增益累计、320pt 一格、增益封顶 1.5 倍（2026-12-23 用户回报 build-30 仍太灵敏、走一格都难）（build-26 左划加速过大已调温和）；
+//   位移按速度增益累计、灵敏度可调 1-5 档（2026-12-23 用户要求；build-30 太灵敏走一格都难，默认 3 档=320pt/格）（build-26 左划加速过大已调温和）；
 //   pan 真正移动过光标才抑制 onMoveCommand，未移动不抑制、方向键照常。
 // 改动记录：2026-12-19 11:45 侧栏底部说明缩短为一行完整显示，防截断「...」
 // 改动记录：2026-12-19 11:31 得分卡改两行完整显示得分/最高，防大分数截断
@@ -33,6 +33,7 @@ enum FocusTarget: Hashable {
     case steps(Int)      // 总步数档位，0=无限
     case sound
     case music
+    case sensitivity(Int)  // 划动灵敏度档位 1-5
 }
 
 struct ContentView: View {
@@ -43,6 +44,9 @@ struct ContentView: View {
     @State private var lastBoardPosition = Position(row: 3, col: 3)
     @AppStorage("match3Theme") private var themeRaw = TileTheme.animals.rawValue
     @AppStorage("match3Steps") private var stepsChoice = 30
+    /// 划动灵敏度 1（最钝）-5（最灵），默认 3。
+    @AppStorage("match3Sensitivity") private var sensitivity = 3
+    static let sensitivityCells: [CGFloat] = [640, 480, 320, 220, 160]
     static let stepOptions = [20, 30, 40, 50, 0]
     @State private var isMuted = SoundEngine.shared.isMuted
     @State private var isMusicOn = MusicEngine.shared.isEnabled
@@ -290,6 +294,18 @@ struct ContentView: View {
                 .modifier(SidebarButtonStyle(selected: isMusicOn, focused: cursor == .music))
             }
             .font(.system(size: 27))
+            HStack(spacing: 8) {
+                Text("划动灵敏度")
+                    .font(.system(size: 24, weight: .semibold))
+                ForEach(1...5, id: \.self) { level in
+                    Text("\(level)")
+                        .font(.system(size: 22, weight: sensitivity == level ? .bold : .regular))
+                        .frame(maxWidth: .infinity)
+                        .modifier(SidebarButtonStyle(selected: sensitivity == level,
+                                                     focused: cursor == .sensitivity(level),
+                                                     horizontalPadding: 4))
+                }
+            }
 
             Text("方向键/手柄移动，Select/A 选中交换")
                 .font(.system(size: 23))
@@ -366,6 +382,8 @@ struct ContentView: View {
         case .music:
             isMusicOn.toggle()
             MusicEngine.shared.isEnabled = isMusicOn
+        case .sensitivity(let level):
+            sensitivity = level
         }
     }
 
@@ -402,7 +420,7 @@ struct ContentView: View {
     }
 
     /// 一次划动加速：单次 pan 的位移（行程）按瞬时速度增益累计，
-    /// 满 320pt 走一格；慢划增益约 1，快划增益封顶 1.5。
+    /// 满一格所需行程由灵敏度档位决定（1档640pt…5档160pt）；慢划增益约 1，快划增益封顶 1.5。
     /// 只在棋盘上生效；pan 没移动光标时不抑制方向键。
     private func handlePan(state: UIGestureRecognizer.State,
                            translation: CGSize, velocity: CGSize) {
@@ -421,7 +439,7 @@ struct ContentView: View {
             let gain = 1 + min(speed / 2400, 0.5)
             panAccum.width += delta.width * gain
             panAccum.height += delta.height * gain
-            let cell: CGFloat = 320
+            let cell = Self.sensitivityCells[min(max(sensitivity, 1), 5) - 1]
             var pos = position
             if abs(panAccum.width) >= cell {
                 let steps = Int(abs(panAccum.width) / cell)
@@ -493,12 +511,23 @@ struct ContentView: View {
             case .left: cursor = .board(lastBoardPosition)
             case .right: cursor = .music
             case .up: cursor = .steps(stepsChoice)
+            case .down: cursor = .sensitivity(sensitivity)
             default: break
             }
         case .music:
             switch direction {
             case .left: cursor = .sound
             case .up: cursor = .steps(stepsChoice)
+            case .down: cursor = .sensitivity(sensitivity)
+            default: break
+            }
+        case .sensitivity(let level):
+            switch direction {
+            case .left:
+                cursor = level > 1 ? .sensitivity(level - 1) : .board(lastBoardPosition)
+            case .right:
+                if level < 5 { cursor = .sensitivity(level + 1) }
+            case .up: cursor = .sound
             default: break
             }
         case .steps(let option):
