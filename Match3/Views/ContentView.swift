@@ -1,6 +1,6 @@
 // 改动记录：2026-12-22 21:46 一次划动加速（用户明确要判断单次划动的速度和行程）：
 //   pan 识别器挂到窗口上（不做覆盖层，build-26 覆盖层真机全部失灵/右划锁死已废），
-//   位移按速度增益累计、160pt 一格、增益封顶 2 倍（build-26 左划加速过大已调温和）；
+//   位移按速度增益累计、320pt 一格、增益封顶 1.5 倍（2026-12-23 用户回报 build-30 仍太灵敏、走一格都难）（build-26 左划加速过大已调温和）；
 //   pan 真正移动过光标才抑制 onMoveCommand，未移动不抑制、方向键照常。
 // 改动记录：2026-12-19 11:45 侧栏底部说明缩短为一行完整显示，防截断「...」
 // 改动记录：2026-12-19 11:31 得分卡改两行完整显示得分/最高，防大分数截断
@@ -402,7 +402,7 @@ struct ContentView: View {
     }
 
     /// 一次划动加速：单次 pan 的位移（行程）按瞬时速度增益累计，
-    /// 满 160pt 走一格；慢划增益约 1，快划（1200pt/s 以上）增益封顶 2。
+    /// 满 320pt 走一格；慢划增益约 1，快划增益封顶 1.5。
     /// 只在棋盘上生效；pan 没移动光标时不抑制方向键。
     private func handlePan(state: UIGestureRecognizer.State,
                            translation: CGSize, velocity: CGSize) {
@@ -418,10 +418,10 @@ struct ContentView: View {
                                height: translation.height - panLastTranslation.height)
             panLastTranslation = translation
             let speed = hypot(velocity.width, velocity.height)
-            let gain = 1 + min(speed / 1200, 1)
+            let gain = 1 + min(speed / 2400, 0.5)
             panAccum.width += delta.width * gain
             panAccum.height += delta.height * gain
-            let cell: CGFloat = 160
+            let cell: CGFloat = 320
             var pos = position
             if abs(panAccum.width) >= cell {
                 let steps = Int(abs(panAccum.width) / cell)
