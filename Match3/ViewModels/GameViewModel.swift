@@ -228,7 +228,33 @@ final class GameViewModel: ObservableObject {
         return makeBoard()
     }
 
-    /// 反复消除→下落补充，直到没有新匹配；连锁层数越高得分倍率越高。
+    /// 把同时消除的格子按相邻关系分组（不相邻=不同组，逐组升档计分）。
+    static func connectedGroups(_ matched: Set<Position>) -> [Set<Position>] {
+        var remaining = matched
+        var groups: [Set<Position>] = []
+        while let seed = remaining.first {
+            var group: Set<Position> = []
+            var stack = [seed]
+            remaining.remove(seed)
+            while let pos = stack.popLast() {
+                group.insert(pos)
+                for next in [Position(row: pos.row - 1, col: pos.col),
+                             Position(row: pos.row + 1, col: pos.col),
+                             Position(row: pos.row, col: pos.col - 1),
+                             Position(row: pos.row, col: pos.col + 1)]
+                where remaining.contains(next) {
+                    remaining.remove(next)
+                    stack.append(next)
+                }
+            }
+            groups.append(group)
+        }
+        return groups.sorted { $0.count > $1.count }
+    }
+
+    /// 反复消除→下落补充，直到没有新匹配；一次移动多次消除逐档加分：
+    /// 第1次消除每颗10分（3颗=30），第2次每颗20分（3颗=60），第3次每颗30分（3颗=90）递进；
+    /// 同一轮同时消除的多组也逐组升档（2026-12-23 用户要求）。
     private func resolveCascades() async {
         var combo = 1
         while true {
@@ -236,7 +262,12 @@ final class GameViewModel: ObservableObject {
             if matched.isEmpty { break }
 
             SoundEngine.shared.pop(combo: combo)
-            let gained = matched.count * 10 * combo
+            // 同轮多组逐组升档：第 g 组倍率 = combo + g。
+            let groups = Self.connectedGroups(matched)
+            let gained = groups.enumerated().reduce(0) { sum, pair in
+                sum + pair.element.count * 10 * (combo + pair.offset)
+            }
+            combo += max(groups.count - 1, 0)
             score += gained
             message = combo > 1
                 ? "连锁 x\(combo)！消除 \(matched.count) 颗，+\(gained) 分"

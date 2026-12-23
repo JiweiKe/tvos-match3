@@ -421,7 +421,7 @@ struct ContentView: View {
 
     /// 一次划动加速：单次 pan 的位移（行程）按瞬时速度增益累计，
     /// 满一格所需行程由灵敏度档位决定（1档640pt…5档160pt）；慢划增益约 1，快划增益封顶 1.5。
-    /// 只在棋盘上生效；pan 没移动光标时不抑制方向键。
+    /// 棋盘与右侧工具栏都生效（工具栏阈值减半，2026-12-23 用户回报工具栏划动困难）；pan 没移动光标时不抑制方向键。
     private func handlePan(state: UIGestureRecognizer.State,
                            translation: CGSize, velocity: CGSize) {
         switch state {
@@ -429,9 +429,31 @@ struct ContentView: View {
             panAccum = .zero
             panMoved = false
             panLastTranslation = translation
-            if case .board = cursor { panOnBoard = true } else { panOnBoard = false }
+            panOnBoard = true
         case .changed:
-            guard panOnBoard, case .board(let position) = cursor else { return }
+            guard panOnBoard else { return }
+            if case .board = cursor {} else {
+                // 工具栏：阈值减半，主导轴逐项移动。
+                let delta = CGSize(width: translation.width - panLastTranslation.width,
+                                   height: translation.height - panLastTranslation.height)
+                panLastTranslation = translation
+                panAccum.width += delta.width
+                panAccum.height += delta.height
+                let threshold = Self.sensitivityCells[min(max(sensitivity, 1), 5) - 1] / 2
+                while abs(panAccum.width) >= threshold || abs(panAccum.height) >= threshold {
+                    if abs(panAccum.width) >= abs(panAccum.height) {
+                        sidebarMove(from: cursor, direction: panAccum.width > 0 ? .right : .left)
+                        panAccum.width -= threshold * (panAccum.width > 0 ? 1 : -1)
+                    } else {
+                        sidebarMove(from: cursor, direction: panAccum.height > 0 ? .down : .up)
+                        panAccum.height -= threshold * (panAccum.height > 0 ? 1 : -1)
+                    }
+                    panMoved = true
+                    if case .board = cursor { break }
+                }
+                return
+            }
+            guard case .board(let position) = cursor else { return }
             let delta = CGSize(width: translation.width - panLastTranslation.width,
                                height: translation.height - panLastTranslation.height)
             panLastTranslation = translation
